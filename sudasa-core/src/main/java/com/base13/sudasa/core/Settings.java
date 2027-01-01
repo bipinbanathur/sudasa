@@ -46,6 +46,10 @@ public final class Settings {
     public ViewMode viewMode() throws SQLException { return ViewMode.valueOf(get("view_mode", ViewMode.SPLIT.name())); }
     public void viewMode(ViewMode value) throws SQLException { put("view_mode", value.name()); }
 
+    /** Whether an item opens in place of what is shown, so that there is only one tab, or in a tab of its own. */
+    public boolean oneTab() throws SQLException { return get("one_tab", "false").equals("true"); }
+    public void oneTab(boolean value) throws SQLException { put("one_tab", Boolean.toString(value)); }
+
     public int fontSize() throws SQLException { return Integer.parseInt(get("font_size", "14")); }
     public void fontSize(int value) throws SQLException {
         if (value < MIN_FONT || value > MAX_FONT) {

@@ -42,7 +42,7 @@ final class NavigationTree {
         view.setOnKeyPressed(e -> {
             Node node = selected();
             if (node == null) return;
-            if (e.getCode() == KeyCode.ENTER && (node.isDocument() || node.view() != null)) window.open(node);
+            if (e.getCode() == KeyCode.ENTER) window.open(node);
             else if (e.getCode() == KeyCode.F2) rename(node);
             else if (e.getCode() == KeyCode.DELETE) delete(node);
             else return;
@@ -96,12 +96,12 @@ final class NavigationTree {
 
     void newActivity() {
         Dialogs.ask("Name of the new activity", "").ifPresent(name -> Dialogs.attempt("The activity was not added",
-                () -> refresh(workspace().createActivity(name).id())));
+                () -> window.show(workspace().createActivity(name))));
     }
 
     void newFolder(Node parent) {
         Dialogs.ask("New sub-activity in " + parent.title(), "").ifPresent(name -> Dialogs.attempt("The sub-activity was not added",
-                () -> refresh(workspace().createFolder(parent, name).id())));
+                () -> window.show(workspace().createFolder(parent, name))));
     }
 
     /** Creates a document in the selected folder, or beside the selected document. */
@@ -117,7 +117,7 @@ final class NavigationTree {
         });
     }
 
-    private void newDocument(Node parent) {
+    void newDocument(Node parent) {
         Dialogs.ask("New document in " + parent.title(), "").ifPresent(name -> Dialogs.attempt("The document was not added", () -> {
             Node doc = workspace().createDocument(parent, name);
             refresh(doc.id());
@@ -182,7 +182,7 @@ final class NavigationTree {
 
     private ContextMenu menu(Node node) {
         ContextMenu menu = new ContextMenu();
-        if (node.view() != null) menu.getItems().add(item("Open", () -> window.open(node)));
+        if (!node.isDocument()) menu.getItems().add(item("Open", () -> window.open(node)));
         if (node.isDocument()) {
             menu.getItems().addAll(item("Open", () -> window.openDocument(node)), item("Copy link", () -> {
                 ClipboardContent content = new ClipboardContent();

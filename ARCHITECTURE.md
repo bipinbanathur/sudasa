@@ -11,7 +11,8 @@ Decisions:
 
 - **Documents are ordinary Markdown files**; the database holds only their place in the tree. Files can be edited elsewhere, and a save never overwrites an outside edit without keeping it.
 - **Built-in activities** are listed in `ModuleRegistry`. Adding one there puts it in the tree.
-- **Built-in pages** open from tree items through `node.view`, such as `plans.year`, so a renamed item still works.
+- **Built-in pages** open from tree items through `node.view`, such as `plans.year`, so a renamed item still works. An item without a page shows what is inside it (`FolderPage`).
+- **Tabs are chosen only through `MainWindow.choose`**, which also saves and closes the others when the user wants a single tab.
 - **What a plan view shows** is decided only in `PlanService.Snapshot.inPeriod`: a view shows only plans of its own period. `Snapshot.arrange` groups them by category, goal, project and so on.
 - **Domains, sub-domains, topics and sub-topics** are ordinary tree folders with a level in `study_topic`. Their linked folders are in `study_folder`; `StudyService.scope` decides which apply, and `AppContext.studyFolders` lists all that are indexed.
 - **Reading in Studies uses no AI.** `StudyReader` shows folders and the indexed text. Only "Learn with AI" and "Ask the teacher" go through `AiService`.

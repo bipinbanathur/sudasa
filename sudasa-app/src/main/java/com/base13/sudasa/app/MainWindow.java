@@ -207,8 +207,21 @@ final class MainWindow {
         tab.setUserData(key);
         tab.setOnCloseRequest(e -> { if (!canClose(tab)) e.consume(); });
         tabs.getTabs().add(tab);
-        tabs.getSelectionModel().select(tab);
+        choose(tab);
         return tab;
+    }
+
+    /** Shows a tab. If the user wants only one, the others are saved and closed; one that can't be saved stays open. */
+    private void choose(Tab tab) {
+        tabs.getSelectionModel().select(tab);
+        Dialogs.attempt("The other tabs could not be closed", () -> {
+            if (context.settings().oneTab()) tabs.getTabs().removeIf(t -> t != tab && saved(t));
+        });
+    }
+
+    private static boolean saved(Tab tab) {
+        if (page(tab) != null) return page(tab).save();
+        return editor(tab) == null || editor(tab).save();
     }
 
     private boolean canClose(Tab tab) {
@@ -245,13 +258,13 @@ final class MainWindow {
     void openHome() {
         Tab tab = findTab("home");
         if (tab == null) addTab("home", "Home", home.root());
-        else tabs.getSelectionModel().select(tab);
+        else choose(tab);
     }
 
     SettingsPage openSettings() {
         Tab tab = findTab("settings");
         if (tab != null) {
-            tabs.getSelectionModel().select(tab);
+            choose(tab);
             return (SettingsPage) tab.getContent().getProperties().get(SettingsPage.class);
         }
         SettingsPage page = new SettingsPage(this);
@@ -260,10 +273,10 @@ final class MainWindow {
         return page;
     }
 
-    /** Opens what the tree item stands for: a document or a built-in page. Plain folders open nothing. */
+    /** Opens what the tree item stands for: a document, a built-in page or a list of what is inside. */
     void open(Node node) {
         if (node.isDocument()) openDocument(node);
-        else if (node.view() == null) return;
+        else if (node.view() == null) openFolder(node);
         else if (node.view().equals("studies.topic")) openStudy(node);
         else if (node.view().startsWith("studies.")) openStudyList(node.view());
         else if (node.view().equals(NewsService.BRIEFS)) openBrief();
@@ -272,10 +285,24 @@ final class MainWindow {
         else openPlans(node.view());
     }
 
+    private record FolderKey(long node) { }
+
+    private void openFolder(Node node) {
+        FolderKey key = new FolderKey(node.id());
+        Tab tab = findTab(key);
+        if (tab != null) {
+            choose(tab);
+            return;
+        }
+        FolderPage page = new FolderPage(this, node);
+        page.root().getProperties().put(Page.class, page);
+        addTab(key, node.title(), page.root());
+    }
+
     PlansPage openPlans(String view) {
         Tab tab = findTab(view);
         if (tab != null) {
-            tabs.getSelectionModel().select(tab);
+            choose(tab);
             return (PlansPage) page(tab);
         }
         PlansPage page = new PlansPage(this, view);
@@ -290,7 +317,7 @@ final class MainWindow {
         NewsKey key = new NewsKey(node.id());
         Tab tab = findTab(key);
         if (tab != null) {
-            tabs.getSelectionModel().select(tab);
+            choose(tab);
             return (NewsPage) page(tab);
         }
         NewsPage page = new NewsPage(this, node);
@@ -315,7 +342,7 @@ final class MainWindow {
     private void openPosts(Node node) {
         Tab tab = findTab(node.view());
         if (tab != null) {
-            tabs.getSelectionModel().select(tab);
+            choose(tab);
             return;
         }
         PostsPage page = new PostsPage(this, node);
@@ -354,7 +381,7 @@ final class MainWindow {
         StudyKey key = new StudyKey(topic.id());
         Tab tab = findTab(key);
         if (tab != null) {
-            tabs.getSelectionModel().select(tab);
+            choose(tab);
             return (StudyPage) page(tab);
         }
         StudyPage page = new StudyPage(this, topic);
@@ -368,7 +395,7 @@ final class MainWindow {
     private void openStudyList(String view) {
         Tab tab = findTab(view);
         if (tab != null) {
-            tabs.getSelectionModel().select(tab);
+            choose(tab);
             return;
         }
         StudyListPage page = new StudyListPage(this, view);
@@ -391,7 +418,7 @@ final class MainWindow {
     void openDocument(Node node) {
         Tab open = findTab(node.id());
         if (open != null) {
-            tabs.getSelectionModel().select(open);
+            choose(open);
             return;
         }
         Dialogs.attempt("The document could not be opened", () -> {
@@ -414,7 +441,7 @@ final class MainWindow {
 
     void openInstruction(com.base13.sudasa.core.InstructionFiles.Entry entry) {
         Tab open = findTab(entry.file());
-        if (open != null) tabs.getSelectionModel().select(open);
+        if (open != null) choose(open);
         else Dialogs.attempt("The file could not be opened", () -> openEditor(entry.file(), entry.label(), entry.file(), () -> { }));
     }
 
@@ -484,6 +511,7 @@ final class MainWindow {
     /** The tree item a tab shows, or null. */
     private static Long item(Tab tab) {
         if (tab.getUserData() instanceof NewsKey key) return key.node();
+        if (tab.getUserData() instanceof FolderKey key) return key.node();
         return tab.getUserData() instanceof Long id ? id : tab.getUserData() instanceof StudyKey key ? Long.valueOf(key.topic()) : null;
     }
 
@@ -503,7 +531,9 @@ final class MainWindow {
             for (Tab tab : List.copyOf(tabs.getTabs())) {
                 Long id = item(tab);
                 if (id != null && context.workspace().find(id).isEmpty()) tabs.getTabs().remove(tab);
+                else if (page(tab) instanceof FolderPage p) p.refresh();
             }
+            if (tabs.getTabs().isEmpty()) openHome();
         });
     }
 

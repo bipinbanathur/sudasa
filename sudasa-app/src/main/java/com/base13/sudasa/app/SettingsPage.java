@@ -3,6 +3,8 @@ package com.base13.sudasa.app;
 import java.io.File;
 import java.nio.file.Path;
 import java.util.Locale;
+import javafx.beans.value.ChangeListener;
+import javafx.beans.value.WeakChangeListener;
 import javafx.concurrent.Task;
 import javafx.geometry.Insets;
 import javafx.scene.control.Button;
@@ -40,6 +42,7 @@ final class SettingsPage {
     private final TabPane root = new TabPane();
 
     private final NewsSettings news;
+    private ChangeListener<Boolean> read;
 
     SettingsPage(MainWindow window) {
         this.window = window;
@@ -114,10 +117,12 @@ final class SettingsPage {
             case SPLIT -> "Split view";
             case EDIT -> "Write view";
         }, m -> save(() -> settings().viewMode(m))));
+        grid.addRow(3, new Label("When I click an item"), choice(new Boolean[] {false, true}, settings().oneTab(),
+                one -> one ? "Show it in the same tab" : "Open it in a new tab", one -> save(() -> settings().oneTab(one))));
         TextField home = new TextField(window.context().paths().home().toString());
         home.setEditable(false);
         home.setPrefColumnCount(36);
-        grid.addRow(3, new Label("Your data is in"), home);
+        grid.addRow(4, new Label("Your data is in"), home);
         return new VBox(16, grid, note("Changes here are saved straight away. All data stays on this computer."));
     }
 
@@ -158,7 +163,8 @@ final class SettingsPage {
         status.textProperty().bind(window.knowledge().status());
         VBox problems = new VBox(4);
         showProblems(problems);
-        window.knowledge().running().addListener((o, a, is) -> { if (!is) showProblems(problems); });
+        read = (o, a, is) -> { if (!is) showProblems(problems); };
+        window.knowledge().running().addListener(new WeakChangeListener<>(read));
         return new VBox(12, note("Folders that hold your study material. You can also link folders to a single domain or topic, on its own page in Studies. SuDasa reads them where they are and never changes them. "
                 + "It can search PDF, Word, PowerPoint, web page and text files. New and changed files are picked up each time SuDasa starts."),
                 list, new HBox(8, add, remove, update), status, problems);

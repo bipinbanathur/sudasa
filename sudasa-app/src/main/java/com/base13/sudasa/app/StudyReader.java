@@ -4,6 +4,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
+import javafx.beans.value.ChangeListener;
+import javafx.beans.value.WeakChangeListener;
 import javafx.concurrent.Task;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -43,6 +45,7 @@ final class StudyReader {
     private final Preview preview;
     private final Explain explain;
     private List<Path> roots = List.of();
+    private final ChangeListener<Boolean> read;
     private Path shown;
     private int from;
     private List<Passage> passages = List.of();
@@ -76,7 +79,8 @@ final class StudyReader {
         root.setDividerPositions(0.34);
         preview.update("*Choose a document on the left to read it here.*");
         // A document opened before its text was read shows up as soon as it is.
-        window.knowledge().running().addListener((o, a, is) -> { if (!is && shown != null && passages.isEmpty()) load(); });
+        read = (o, a, is) -> { if (!is && shown != null && passages.isEmpty()) load(); };
+        window.knowledge().running().addListener(new WeakChangeListener<>(read));
     }
 
     SplitPane root() { return root; }

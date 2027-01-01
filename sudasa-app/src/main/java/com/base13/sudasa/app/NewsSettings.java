@@ -3,6 +3,8 @@ package com.base13.sudasa.app;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import javafx.beans.value.ChangeListener;
+import javafx.beans.value.WeakChangeListener;
 import javafx.concurrent.Task;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonType;
@@ -35,6 +37,7 @@ final class NewsSettings {
     private final MainWindow window;
     private final ListView<Source> list = new ListView<>();
     private final Label status = note("");
+    private ChangeListener<Boolean> collected;
     private final GridPane topics = new GridPane(12, 8);
 
     NewsSettings(MainWindow window) { this.window = window; }
@@ -52,7 +55,8 @@ final class NewsSettings {
             }
         });
         reload();
-        window.news().running().addListener((o, a, is) -> { if (!is) Dialogs.attempt("The sources could not be loaded", this::reload); });
+        collected = (o, a, is) -> { if (!is) Dialogs.attempt("The sources could not be loaded", this::reload); };
+        window.news().running().addListener(new WeakChangeListener<>(collected));
         Button suggested = button("Suggested sources…", this::suggest);
         Button add = button("Add an address…", this::addAddress);
         Button topic = button("Topic…", () -> change(s -> chooseTopic("Topic for " + s.title(), s.topicId())

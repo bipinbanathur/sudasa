@@ -172,6 +172,32 @@ class WindowTest {
         shot("dark");
     }
 
+    @Test void oneTabOrMany() throws Exception {
+        Node doc = app.workspace().createDocument(node("Research Notes"), "Reading list");
+        fx(() -> { window.tree().refresh(); window.open(node("Research Notes")); window.open(node("Weekly")); return null; });
+        assertEquals(List.of("Home", "Research Notes", "Weekly plan"), titles());
+        fx(() -> { window.open(node("Research Notes")); return null; });
+        assertEquals(3, titles().size());
+        shot("folder");
+
+        app.settings().oneTab(true);
+        fx(() -> { window.open(doc); current().source().setText("Not saved yet"); return null; });
+        assertEquals(List.of("Reading list"), titles());
+        for (String title : List.of("News", "Plans", "Domains", "Law", "Blogs", "Research Notes")) {
+            fx(() -> { window.open(node(title)); return null; });
+            assertEquals(1, titles().size(), title);
+        }
+        assertEquals("Not saved yet", app.workspace().documents().read(doc.file()).strip());
+        fx(() -> { window.openSettings().select("General"); return null; });
+        assertEquals(List.of("Settings"), titles());
+        shot("one-tab");
+        app.settings().oneTab(false);
+        fx(() -> { window.open(doc); return null; });
+        assertEquals(List.of("Settings", "Reading list"), titles());
+    }
+
+    private List<String> titles() throws Exception { return fx(() -> window.tabs().getTabs().stream().map(javafx.scene.control.Tab::getText).toList()); }
+
     @Test void restoreReloadsTheWindow() throws Exception {
         Path zip = app.backup(temp.resolve("out"));
         app.workspace().createActivity("Later");

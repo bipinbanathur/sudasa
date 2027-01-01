@@ -13,7 +13,7 @@ It is a Java desktop application that keeps its data on your computer.
 - News: follow your own topics and places with your own tags, from the publishers you choose and, if you agree, Bing News. Stories are grouped, read in full where the publisher allows it, and keep the original links. AI can explain a story from all its reports when you ask. Make a daily brief, and save stories with your own notes and tags. Nothing is read until you add a source, and no AI is needed.
 - Social media posts: drafts for blogs, LinkedIn, Instagram and YouTube, from scratch or from a news story, a study answer or a document. SuDasa checks the limits of each platform and saves finished posts in your own folders. It never publishes anything; you do that.
 - Search across all plans, studies, news, titles and documents.
-- Settings for appearance, knowledge base folders, CLAUDE.md, AGENTS.md and domain skills, output folders, and backup and restore.
+- Settings for appearance, whether an item opens in the same tab or a new one, knowledge base folders, CLAUDE.md, AGENTS.md and domain skills, output folders, and backup and restore.
 
 Next: reminders and weekly reviews.
 
