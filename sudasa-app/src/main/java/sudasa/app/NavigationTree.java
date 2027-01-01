@@ -180,7 +180,7 @@ final class NavigationTree {
 
     private ContextMenu menu(Node node) {
         ContextMenu menu = new ContextMenu();
-        if (node.view() != null) menu.getItems().add(item("Open plan", () -> window.open(node)));
+        if (node.view() != null) menu.getItems().add(item("Open", () -> window.open(node)));
         if (node.isDocument()) {
             menu.getItems().addAll(item("Open", () -> window.openDocument(node)), item("Copy link", () -> {
                 ClipboardContent content = new ClipboardContent();

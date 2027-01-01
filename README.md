@@ -8,10 +8,12 @@ It is a Java desktop application that keeps its data on your computer.
 - Activity tree with News, Plans, Studies & Research and Social Media Posts. Add, rename, move, reorder, delete and restore your own activities and documents.
 - Markdown reader and writer with tabs, read, split and write views, autosave, tables, checklists and links between items.
 - Plans for the year, month, week and day: goals, projects, milestones, tasks and subtasks with categories, status, priority, dates, repeats, progress, comments, notes and history. Home shows what is overdue and due today.
-- Search across all plans, titles and documents.
+- Studies: search your own PDF, Word, PowerPoint, web page and text files offline, ask a question in a subject or topic, and keep questions, answers and notes there. Each subject and topic can have its own teaching instructions.
+- An optional teacher: Claude, OpenAI or a model on your computer. It is off until you turn it on, and you can see exactly what is sent. You can also copy the question into your own Claude or ChatGPT chat and paste the answer back.
+- Search across all plans, studies, titles and documents.
 - Settings for appearance, knowledge base folders, CLAUDE.md, AGENTS.md and subject skills, output folders, and backup and restore.
 
-Next: Studies and Research, then News and Social Media Posts. No AI service is called yet.
+Next: News and Social Media Posts.
 
 ## Run it
 
@@ -22,5 +24,5 @@ You need JDK 21 and Maven.
 
 ## Your data
 
-Everything is in the `SuDasa` folder in your user folder: `sudasa.db`, `documents`, `instructions`, `backups` and `logs`.
+Everything is in the `SuDasa` folder in your user folder: `sudasa.db`, `documents`, `instructions`, `index`, `secrets`, `backups` and `logs`. Your study folders stay where they are and are only read.
 Set `SUDASA_HOME` to use another folder. To move to a new computer, use Settings, Backup.

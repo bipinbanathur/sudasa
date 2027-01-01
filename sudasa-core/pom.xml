@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0">
   <modelVersion>4.0.0</modelVersion>
-  <parent><groupId>sudasa</groupId><artifactId>sudasa</artifactId><version>0.2.0</version></parent>
+  <parent><groupId>sudasa</groupId><artifactId>sudasa</artifactId><version>0.3.0</version></parent>
   <artifactId>sudasa-core</artifactId>
   <dependencies>
     <dependency><groupId>org.xerial</groupId><artifactId>sqlite-jdbc</artifactId><version>3.55.0.0</version></dependency>

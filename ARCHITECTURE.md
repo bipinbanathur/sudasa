@@ -2,7 +2,7 @@
 
 One desktop application in two Maven modules:
 
-- `sudasa-core`: data and rules, no user interface. SQLite (`Database`), the tree (`Workspace`), files (`DocumentStore`), `PlanService` (plans), `Settings`, `InstructionFiles`, `BackupService`, `MarkdownRenderer`. `AppContext` opens them together.
+- `sudasa-core`: data and rules, no user interface. SQLite (`Database`), the tree (`Workspace`), files (`DocumentStore`), `PlanService` (plans), `StudyService` (topics, questions and answers), `KnowledgeBase` (search in the study folders), `AiService` (Claude, OpenAI or a local model), `Settings`, `InstructionFiles`, `BackupService`, `MarkdownRenderer`. `AppContext` opens them together.
 - `sudasa-app`: the JavaFX window.
 
 Decisions:
@@ -13,5 +13,9 @@ Decisions:
 - **What a plan view shows** is decided only in `PlanService.Snapshot.inPeriod`.
 - **Schema changes** are appended to `Database.MIGRATIONS`. Released entries never change.
 - **The preview is closed off**: raw HTML is shown as text, and the page can't run scripts or load from the internet.
-- **All dependencies must be real Java modules**, because jlink can't package automatic ones.
+- **The app runs from ordinary jars** on a runtime made with jlink that includes JavaFX. Most libraries here are not Java modules, so a JDK module that one of them needs has to be named in `packaging/package.ps1`.
+- **The study index is separate** (`index/knowledge.db`), is left out of backups and can be rebuilt at any time from the user's folders, which are only read.
+- **`AiService` is the only way to a model.** It is off at first, sends nothing until the user asks, keeps the monthly limit and records use. `StudyService.request` builds exactly what is sent, and passages from documents are marked as material, not instructions.
+- **Keys** are encrypted by Windows for the signed-in user (`Secrets`), and never go into the database, backups or logs.
+- **Long work starts through `MainWindow.start`**, so it can be stopped before the data is closed or replaced.
 - **Data is kept in the user folder, not Documents**, which Windows often syncs to OneDrive.

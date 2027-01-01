@@ -6,11 +6,12 @@ function Run { param([string]$Exe, [string[]]$Arguments) & $Exe @Arguments; if (
 
 Run 'mvn' @('-B', '-ntp', 'clean', 'package')
 $version = ([xml](Get-Content pom.xml)).project.version
-Copy-Item "sudasa-app\target\sudasa-app-$version.jar" sudasa-app\target\modules
+Copy-Item "sudasa-app\target\sudasa-app-$version.jar" sudasa-app\target\jars
 if (Test-Path dist) { Remove-Item dist -Recurse -Force }
 Run 'jpackage' @('--type', 'app-image', '--name', 'SuDasa', '--app-version', $version, '--dest', 'dist',
-    '--module-path', 'sudasa-app\target\modules', '--module', 'sudasa.app/sudasa.app.Main',
-    '--add-modules', 'jdk.localedata',
+    '--input', 'sudasa-app\target\jars', '--main-jar', "sudasa-app-$version.jar", '--main-class', 'sudasa.app.Main',
+    '--module-path', 'sudasa-app\target\javafx',
+    '--add-modules', 'javafx.controls,javafx.web,java.sql,java.logging,java.net.http,java.naming,java.management,java.desktop,java.xml.crypto,jdk.unsupported,jdk.jsobject,jdk.xml.dom,jdk.crypto.ec,jdk.crypto.mscapi,jdk.charsets,jdk.zipfs,jdk.localedata',
     '--jlink-options', '--strip-debug --no-header-files --no-man-pages --include-locales=en,hi',
     '--icon', 'packaging\icon.ico')
 Write-Host "Ready: $(Resolve-Path dist\SuDasa\SuDasa.exe)"

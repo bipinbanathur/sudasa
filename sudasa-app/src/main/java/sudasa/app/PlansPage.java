@@ -39,7 +39,7 @@ import sudasa.core.PlanService;
 import sudasa.core.PlanService.Category;
 
 /** One plan view: a year, month, week or day, or everything. The chosen item's details are on the right. */
-final class PlansPage {
+final class PlansPage implements Page {
 
     static final String ALL = "plans.all";
     static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("d MMM yyyy");
@@ -135,7 +135,7 @@ final class PlansPage {
     String title() { return period == null ? "All plans" : period + " plan"; }
 
     /** Stores text still being typed. False when it was refused. */
-    boolean save() { return detail.save(); }
+    @Override public boolean save() { return detail.save(); }
 
     private static Button button(String text, Runnable action) {
         Button b = new Button(text);
@@ -182,7 +182,7 @@ final class PlansPage {
         select(id);
     }
 
-    void refresh() {
+    @Override public void refresh() {
         if (refreshing) return;
         refreshing = true;
         try {
