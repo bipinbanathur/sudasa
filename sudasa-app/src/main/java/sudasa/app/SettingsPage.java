@@ -43,7 +43,7 @@ final class SettingsPage {
         this.window = window;
         root.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
         Dialogs.attempt("The settings could not be loaded", () -> root.getTabs().addAll(
-                page("General", general()), page("Knowledge base", knowledge()), page("AI", ai()), page("Instructions", instructions()),
+                page("General", general()), page("Knowledge base", knowledge()), page("AI", ai()), page("News", new NewsSettings(window).content()), page("Instructions", instructions()),
                 page("Plan categories", categories()), page("Output folders", outputs()), page("Backup", backup()), page("Deleted items", deleted())));
     }
 
@@ -176,10 +176,10 @@ final class SettingsPage {
             if (Dialogs.attempt("The setting was not saved", () -> settings().aiChoice(c))) aiDetails(c, details);
         });
         aiDetails(settings().aiChoice(), details);
-        HBox row = new HBox(16, new Label("Who answers in Studies"), who);
+        HBox row = new HBox(16, new Label("Who helps you"), who);
         row.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
-        return new VBox(16, note("The teacher in Studies can use Claude, OpenAI or a model on this computer. Nothing is sent until you press Ask, "
-                + "and only your question, the passages you ticked and your instructions go along. Searching your documents never uses AI."), row, details);
+        return new VBox(16, note("Claude, OpenAI or a model on this computer can teach you in Studies, explain news and write drafts of posts. Nothing is sent until you ask, "
+                + "and you see what goes along first. Searching your documents and collecting news never use AI."), row, details);
     }
 
     private void aiDetails(AiChoice choice, VBox into) {
@@ -290,7 +290,7 @@ final class SettingsPage {
                     window.openInstruction(entry);
                 })));
         return new VBox(12, note("CLAUDE.md and AGENTS.md hold general rules for the AI. Each skill says how to teach one subject, "
-                + "for example more case law and Acts for law. They go along when you ask the teacher in Studies: general rules first, then the subject, then the topic."),
+                + "for example more case law and Acts for law. They go along when you ask the AI: general rules first, then the subject or platform, then the topic."),
                 list, new HBox(8, edit, add));
     }
 
@@ -315,7 +315,7 @@ final class SettingsPage {
             grid.addRow(row++, new Label(platform.label()), field, choose, button("Clear", () -> setOutput(platform, "", field)));
         }
         return new VBox(16, note("Where finished posts are saved, ready for you to publish yourself. "
-                + "These folders are used once the Social Media step is built."), grid);
+                + "Each folder gets a subfolder for every kind of post."), grid);
     }
 
     private void setOutput(Settings.Platform platform, String folder, TextField field) {

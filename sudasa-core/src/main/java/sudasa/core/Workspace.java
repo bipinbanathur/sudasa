@@ -143,7 +143,7 @@ public final class Workspace {
             if (inside) throw new IllegalArgumentException("An item can't be moved into itself.");
             db.update("UPDATE node SET parent_id = ?, position = ? WHERE id = ?",
                     newParent.id(), nextPosition(newParent.id()), node.id());
-            if (node.kind() == Node.Kind.FOLDER && (node.view() == null || node.view().equals("studies.topic"))) setView(node.id(), viewInside(newParent));
+            if (node.kind() == Node.Kind.FOLDER && (node.view() == null || node.view().endsWith(".topic"))) setView(node.id(), viewInside(newParent));
             db.update(SUBTREE + "UPDATE node SET module = ? WHERE id IN (SELECT id FROM sub)", node.id(), newParent.module());
             return null;
         });
@@ -236,10 +236,10 @@ public final class Workspace {
                 parent, module, kind.name(), title, file, nextPosition(parent), now, now);
     }
 
-    /** Folders inside Subjects, at any depth, are study topics. */
+    /** Folders inside Subjects, at any depth, are study topics. Folders directly inside News are news topics. */
     private static String viewInside(Node parent) {
         boolean study = "studies.subjects".equals(parent.view()) || parent.kind() == Node.Kind.FOLDER && "studies.topic".equals(parent.view());
-        return study ? "studies.topic" : null;
+        return study ? "studies.topic" : "news.all".equals(parent.view()) ? "news.topic" : null;
     }
 
     private void setView(long id, String view) throws SQLException {

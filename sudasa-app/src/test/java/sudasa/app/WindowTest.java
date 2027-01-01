@@ -157,7 +157,7 @@ class WindowTest {
     @Test void settingsPagesAndDarkTheme() throws Exception {
         app.settings().addKnowledgeFolder(Files.createDirectories(temp.resolve("Law notes")).toString());
         SettingsPage page = fx(() -> window.openSettings());
-        for (int i = 0; i < 8; i++) {
+        for (int i = 0; i < 9; i++) {
             int index = i;
             fx(() -> { page.root().getSelectionModel().select(index); return null; });
             shot("settings-" + i);
@@ -327,6 +327,77 @@ class WindowTest {
             return null;
         });
         shot("settings-ai");
+    }
+
+    private static String item(String title, String link, String text) {
+        return "<item><title>" + title + "</title><link>" + link + "</link><description>" + text + "</description><pubDate>"
+                + java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME.format(java.time.ZonedDateTime.now(java.time.ZoneOffset.UTC).minusHours(1)) + "</pubDate></item>";
+    }
+
+    @Test void newsToAFinishedPost() throws Exception {
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", x -> {
+            boolean one = x.getRequestURI().getPath().equals("/one");
+            byte[] body = ("<rss version=\"2.0\"><channel><title>" + (one ? "The Daily" : "The Courier") + "</title>"
+                    + (one ? item("Supreme Court rules on privacy of phone records", "https://daily.example/1", "The Supreme Court held that police need a court order.")
+                            + item("Monsoon reaches Kerala early", "https://daily.example/2", "Rain came a week before the usual date.")
+                            : item("Supreme Court rules on privacy of phone records, police need order", "https://courier.example/9", "A bench of three judges gave the ruling."))
+                    + "</channel></rss>").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            x.sendResponseHeaders(200, body.length);
+            try (x) { x.getResponseBody().write(body); }
+        });
+        server.start();
+        String base = "http://127.0.0.1:" + server.getAddress().getPort();
+        try {
+            Node all = app.workspace().all().stream().filter(n -> "news.all".equals(n.view())).findFirst().orElseThrow();
+            NewsPage page = fx(() -> window.openNews(all));
+            shot("news-empty");
+            app.news().addSource(base + "/one", "", null);
+            app.news().addSource(base + "/two", "", null);
+            fx(() -> { window.news().collect(); return null; });
+            await("news", () -> !window.news().running().get() && page.list().getItems().size() == 2);
+            fx(() -> { page.list().getSelectionModel().select(page.list().getItems().stream().filter(s -> s.articles().size() == 2).findFirst().orElseThrow()); return null; });
+            await("story shown", () -> webText(page.preview()).contains("three judges"));
+            fx(() -> { page.tags().setText("privacy"); page.note().setText("Useful for the LLB"); return page.save(); });
+            assertEquals("privacy", app.news().search("privacy", 5).getFirst().lead().tags());
+            shot("news-story");
+        } finally {
+            server.stop(0);
+        }
+        Node brief = app.news().saveBrief(app.news().brief(LocalDate.now(), 5));
+        fx(() -> { window.show(brief); return null; });
+        await("brief", () -> rendered().contains("Supreme Court rules on privacy"));
+        shot("news-brief");
+        fx(() -> { window.openHome(); return null; });
+        shot("news-home");
+        fx(() -> { window.runSearch("phone records"); return null; });
+        await("found", () -> window.status().endsWith("results") || window.status().equals("1 result"));
+
+        var story = app.news().search("privacy", 5).getFirst();
+        Node post = app.posts().create(sudasa.core.posts.PostType.LINKEDIN_POST, "Phone records and privacy",
+                sudasa.core.news.NewsService.reports(List.of(story)), sudasa.core.news.NewsService.sources(story));
+        fx(() -> { window.show(post); return null; });
+        PostBar bar = fx(() -> (PostBar) window.tabs().getSelectionModel().getSelectedItem().getContent().getProperties().get(PostBar.class));
+        fx(() -> { bar.written("```markdown\n# Phone records\n\nPolice now need a **court order**.\n\n#privacy #law\n```", "test-model"); return null; });
+        assertTrue(Files.readString(app.workspace().documents().resolve(post.file())).startsWith("# Phone records"));
+        assertEquals("test-model", bar.post().writtenBy());
+        shot("post-draft");
+        Path folder = Files.createDirectories(temp.resolve("LinkedIn"));
+        app.settings().outputFolder(Settings.Platform.LINKEDIN, folder.toString());
+        fx(() -> { bar.finish(); return null; });
+        assertEquals(sudasa.core.posts.PostService.Status.APPROVED, bar.post().status());
+        try (var files = Files.walk(folder)) {
+            Path ready = files.filter(f -> f.toString().endsWith(".txt")).findFirst().orElseThrow();
+            assertTrue(Files.readString(ready).contains("Police now need a court order."));
+        }
+        shot("post-finished");
+        fx(() -> { window.open(app.workspace().all().stream().filter(n -> "social.all".equals(n.view())).findFirst().orElseThrow()); return null; });
+        shot("posts");
+    }
+
+    private static String webText(Preview preview) {
+        var doc = preview.view().getEngine().getDocument();
+        return doc == null || doc.getElementById("c") == null ? "" : doc.getElementById("c").getTextContent();
     }
 
     static String text(StudyPage page) {

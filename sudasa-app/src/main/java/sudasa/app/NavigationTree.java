@@ -187,7 +187,10 @@ final class NavigationTree {
                 content.putString("[" + node.title().replaceAll("([\\[\\]\\\\])", "\\\\$1") + "](" + MarkdownRenderer.LINK_SCHEME + ":" + node.id() + ")");
                 Clipboard.getSystemClipboard().setContent(content);
                 window.status("Link copied. Paste it into any document.");
-            }));
+            }), item("Make a post from it…", () -> Dialogs.attempt("The post was not made", () -> {
+                if (window.saveAll()) window.makePost(node.title(), workspace().documents().read(node.file()),
+                        "- [" + node.title().replaceAll("([\\[\\]\\\\])", "\\\\$1") + "](" + MarkdownRenderer.LINK_SCHEME + ":" + node.id() + ")");
+            })));
         } else {
             menu.getItems().addAll(item("New document…", () -> newDocument(node)), item("New sub-activity…", () -> newFolder(node)));
         }

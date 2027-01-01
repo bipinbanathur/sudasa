@@ -468,6 +468,7 @@ final class StudyPage implements Page {
             mode.setValue(entry.mode());
             question.requestFocus();
         });
+        Button post = button("Make a post…", () -> window.makePost(entry.question().lines().findFirst().orElse(""), StudyService.asMarkdown(entry), entry.sources()));
         Button copy = button("Copy", () -> {
             copy(StudyService.asMarkdown(entry));
             window.status("Copied");
@@ -480,7 +481,7 @@ final class StudyPage implements Page {
                 refresh();
             });
         });
-        answerActions.getChildren().setAll(entry.open() ? List.of(delete) : List.of(note, again, copy, delete));
+        answerActions.getChildren().setAll(entry.open() ? List.of(delete) : List.of(note, post, again, copy, delete));
     }
 
     private void showWelcome() {

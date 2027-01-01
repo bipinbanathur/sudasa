@@ -14,7 +14,7 @@ import java.util.List;
 public final class Database implements AutoCloseable {
 
     /** Each entry upgrades the schema by one version. Append only; never edit a released entry. */
-    private static final List<List<String>> MIGRATIONS = List.of(
+    static final List<List<String>> MIGRATIONS = List.of(
             List.of("""
                     CREATE TABLE node (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -124,6 +124,69 @@ public final class Database implements AutoCloseable {
                         input_tokens INTEGER NOT NULL,
                         output_tokens INTEGER NOT NULL,
                         cost REAL
+                    )"""),
+            List.of("UPDATE node SET view = 'news.all' WHERE module = 'news' AND kind = 'ACTIVITY'",
+                    """
+                    UPDATE node SET view = CASE title WHEN 'Daily Briefings' THEN 'news.briefs' WHEN 'Saved Articles' THEN 'news.saved' ELSE 'news.topic' END
+                    WHERE module = 'news' AND kind = 'FOLDER' AND view IS NULL
+                        AND parent_id IN (SELECT id FROM node WHERE module = 'news' AND kind = 'ACTIVITY')""",
+                    "UPDATE node SET view = 'social.all' WHERE module = 'social' AND kind = 'ACTIVITY'",
+                    """
+                    UPDATE node SET view = CASE title WHEN 'Blogs' THEN 'social.BLOGS' WHEN 'LinkedIn' THEN 'social.LINKEDIN'
+                        WHEN 'Instagram' THEN 'social.INSTAGRAM' WHEN 'YouTube' THEN 'social.YOUTUBE' END
+                    WHERE module = 'social' AND kind = 'FOLDER'
+                        AND parent_id IN (SELECT id FROM node WHERE module = 'social' AND kind = 'ACTIVITY')""",
+                    "CREATE TABLE news_topic (node_id INTEGER PRIMARY KEY REFERENCES node(id), words TEXT NOT NULL)",
+                    """
+                    CREATE TABLE news_source (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        title TEXT NOT NULL,
+                        url TEXT NOT NULL UNIQUE,
+                        topic_id INTEGER REFERENCES node(id),
+                        enabled INTEGER NOT NULL DEFAULT 1,
+                        checked_at INTEGER,
+                        problem TEXT,
+                        etag TEXT,
+                        modified TEXT
+                    )""",
+                    """
+                    CREATE TABLE news_article (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        source_id INTEGER REFERENCES news_source(id) ON DELETE SET NULL,
+                        publisher TEXT NOT NULL,
+                        url TEXT NOT NULL UNIQUE,
+                        title TEXT NOT NULL,
+                        summary TEXT NOT NULL,
+                        author TEXT NOT NULL,
+                        published_at INTEGER NOT NULL,
+                        fetched_at INTEGER NOT NULL,
+                        story_id INTEGER NOT NULL,
+                        saved INTEGER NOT NULL DEFAULT 0,
+                        note TEXT NOT NULL DEFAULT '',
+                        tags TEXT NOT NULL DEFAULT '',
+                        explanation TEXT NOT NULL DEFAULT ''
+                    )""",
+                    "CREATE INDEX news_article_time ON news_article(published_at)",
+                    "CREATE INDEX news_article_story ON news_article(story_id)",
+                    """
+                    CREATE TABLE post (
+                        node_id INTEGER PRIMARY KEY REFERENCES node(id),
+                        platform TEXT NOT NULL,
+                        type TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        material TEXT NOT NULL DEFAULT '',
+                        sources TEXT NOT NULL DEFAULT '',
+                        written_by TEXT,
+                        saved_to TEXT,
+                        published_on TEXT,
+                        published_url TEXT NOT NULL DEFAULT ''
+                    )""",
+                    """
+                    CREATE TABLE post_version (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        node_id INTEGER NOT NULL REFERENCES node(id),
+                        at INTEGER NOT NULL,
+                        text TEXT NOT NULL
                     )"""));
 
     public static final int SCHEMA_VERSION = MIGRATIONS.size();

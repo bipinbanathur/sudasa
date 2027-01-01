@@ -45,6 +45,31 @@ final class HomePage {
         content.getChildren().add(plan);
     }
 
+    private void addNews() throws Exception {
+        var stories = window.context().news().stories(null, java.time.Duration.ofDays(1)).stream()
+                .sorted(java.util.Comparator.comparingInt((sudasa.core.news.NewsService.Story s) -> s.publishers().size()).reversed()).limit(5).toList();
+        if (stories.isEmpty()) return;
+        Label heading = new Label("In the news");
+        heading.getStyleClass().add("title-4");
+        heading.setPadding(new Insets(16, 0, 0, 0));
+        content.getChildren().add(heading);
+        for (var s : stories) {
+            Hyperlink link = new Hyperlink(s.lead().title());
+            link.setOnAction(e -> window.openStory(s));
+            Label detail = new Label(String.join(", ", s.publishers()));
+            detail.getStyleClass().addAll("text-small", "text-muted");
+            HBox row = new HBox(10, link, detail);
+            row.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
+            content.getChildren().add(row);
+        }
+        var brief = window.context().news().briefToday();
+        if (brief.isPresent()) {
+            Hyperlink link = new Hyperlink("Open today's brief");
+            link.setOnAction(e -> window.show(brief.get()));
+            content.getChildren().add(link);
+        }
+    }
+
     private void addPlans(String title, List<PlanItem> items, PlanService.Snapshot all) {
         if (items.isEmpty()) return;
         Label heading = new Label(title + " (" + items.size() + ")");
@@ -69,6 +94,7 @@ final class HomePage {
         date.getStyleClass().add("title-2");
         content.getChildren().setAll(date);
         Dialogs.attempt("Today's plans could not be loaded", this::addToday);
+        Dialogs.attempt("The news could not be loaded", this::addNews);
         Label heading = new Label("Recent documents");
         heading.getStyleClass().add("title-4");
         heading.setPadding(new Insets(16, 0, 0, 0));

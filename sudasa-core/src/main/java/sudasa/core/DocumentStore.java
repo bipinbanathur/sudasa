@@ -66,7 +66,7 @@ public final class DocumentStore {
     }
 
     /** A readable, Windows-safe file name part. */
-    static String slug(String title) {
+    public static String slug(String title) {
         String s = title.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{M}\\p{N}]+", "-").replaceAll("^-+|-+$", "");
         if (s.length() > 50) s = s.substring(0, 50).replaceAll("[-\\p{Cs}]+$", "");
         return s.isEmpty() ? "untitled" : s;

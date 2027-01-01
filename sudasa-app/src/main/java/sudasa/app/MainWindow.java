@@ -13,6 +13,8 @@ import javafx.concurrent.Task;
 import javafx.geometry.Insets;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
+import javafx.scene.control.ChoiceDialog;
+import javafx.scene.control.Hyperlink;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.ListView;
@@ -35,6 +37,8 @@ import sudasa.core.MarkdownRenderer;
 import sudasa.core.Node;
 import sudasa.core.PlanItem;
 import sudasa.core.Settings.Theme;
+import sudasa.core.news.NewsService;
+import sudasa.core.posts.PostType;
 
 /** The main window: activities on the left, tabs on the right. */
 final class MainWindow {
@@ -49,6 +53,8 @@ final class MainWindow {
     private final Label path = new Label();
     private final Set<Thread> working = ConcurrentHashMap.newKeySet();
     private final KnowledgeUpdates knowledge = new KnowledgeUpdates(this);
+    private final NewsUpdates news = new NewsUpdates(this);
+    private final AiWork ai = new AiWork(this);
     private final TextField search = new TextField();
 
     MainWindow(AppContext context, Consumer<String> browser) {
@@ -82,7 +88,15 @@ final class MainWindow {
         Label reading = new Label();
         reading.textProperty().bind(knowledge.status());
         reading.visibleProperty().bind(knowledge.running());
-        HBox footer = new HBox(12, status, gap, reading, path);
+        Label collecting = new Label();
+        collecting.textProperty().bind(news.status());
+        collecting.visibleProperty().bind(news.running());
+        collecting.managedProperty().bind(news.running());
+        Hyperlink stop = new Hyperlink("Stop writing");
+        stop.setOnAction(e -> ai.stop());
+        stop.visibleProperty().bind(ai.running());
+        stop.managedProperty().bind(ai.running());
+        HBox footer = new HBox(12, status, stop, gap, collecting, reading, path);
         footer.getStyleClass().add("status-bar");
         footer.setPadding(new Insets(5, 12, 5, 12));
         root.setTop(bar);
@@ -91,6 +105,7 @@ final class MainWindow {
         tree.refresh();
         openHome();
         knowledge.start();
+        news.begin();
     }
 
     BorderPane root() { return root; }
@@ -98,6 +113,14 @@ final class MainWindow {
     NavigationTree tree() { return tree; }
     TabPane tabs() { return tabs; }
     KnowledgeUpdates knowledge() { return knowledge; }
+    NewsUpdates news() { return news; }
+    AiWork ai() { return ai; }
+
+    void newsChanged() {
+        Tab tab = tabs.getSelectionModel().getSelectedItem();
+        if (page(tab) instanceof NewsPage p) p.refresh();
+        else if (tab != null && "home".equals(tab.getUserData())) home.refresh();
+    }
 
     /** Runs long work away from the window. Work that is still going is stopped before the data is closed or replaced. */
     Thread start(String name, Task<?> task) {
@@ -114,6 +137,7 @@ final class MainWindow {
     }
 
     void stopWork() {
+        news.end();
         List<Thread> threads = List.copyOf(working);
         threads.forEach(Thread::interrupt);
         for (Thread t : threads) {
@@ -239,6 +263,9 @@ final class MainWindow {
         else if (node.view() == null) return;
         else if (node.view().equals("studies.topic")) openStudy(node);
         else if (node.view().startsWith("studies.")) openStudyList(node.view());
+        else if (node.view().equals(NewsService.BRIEFS)) openBrief();
+        else if (node.view().startsWith("news.")) openNews(node);
+        else if (node.view().startsWith("social.")) openPosts(node);
         else openPlans(node.view());
     }
 
@@ -252,6 +279,63 @@ final class MainWindow {
         page.root().getProperties().put(Page.class, page);
         addTab(view, page.title(), page.root());
         return page;
+    }
+
+    private record NewsKey(long node) { }
+
+    NewsPage openNews(Node node) {
+        NewsKey key = new NewsKey(node.id());
+        Tab tab = findTab(key);
+        if (tab != null) {
+            tabs.getSelectionModel().select(tab);
+            return (NewsPage) page(tab);
+        }
+        NewsPage page = new NewsPage(this, node);
+        page.root().getProperties().put(Page.class, page);
+        Dialogs.attempt("The appearance could not be applied",
+                () -> page.style(context.settings().theme() == Theme.DARK, context.settings().fontSize()));
+        addTab(key, node.title(), page.root());
+        return page;
+    }
+
+    /** Today's brief, or the latest one, or the news itself if there is none yet. */
+    private void openBrief() {
+        Dialogs.attempt("The brief could not be opened", () -> {
+            List<Node> nodes = context.workspace().all();
+            Node folder = nodes.stream().filter(n -> NewsService.BRIEFS.equals(n.view())).findFirst().orElseThrow();
+            var latest = nodes.stream().filter(n -> n.isDocument() && n.parentId() == folder.id()).max(java.util.Comparator.comparing(Node::createdAt).thenComparing(Node::id));
+            if (latest.isPresent()) openDocument(latest.get());
+            else nodes.stream().filter(n -> NewsService.ALL.equals(n.view())).findFirst().ifPresent(this::openNews);
+        });
+    }
+
+    private void openPosts(Node node) {
+        Tab tab = findTab(node.view());
+        if (tab != null) {
+            tabs.getSelectionModel().select(tab);
+            return;
+        }
+        PostsPage page = new PostsPage(this, node);
+        page.root().getProperties().put(Page.class, page);
+        addTab(node.view(), page.title(), page.root());
+    }
+
+    /** Asks for a platform, then starts a post from the given material. */
+    void makePost(String title, String material, String sources) {
+        ChoiceDialog<PostType> dialog = new ChoiceDialog<>(PostType.LINKEDIN_POST, PostType.values());
+        dialog.setTitle("SuDasa");
+        dialog.setHeaderText("What do you want to make?");
+        dialog.setGraphic(null);
+        dialog.showAndWait().ifPresent(type -> newPost(type, title, material, sources));
+    }
+
+    void newPost(PostType type, String title, String material, String sources) {
+        String start = title.length() > 120 ? title.substring(0, 120) : title;
+        Dialogs.ask("Title of the new " + type.platform().label() + " " + type.label().toLowerCase(java.util.Locale.ROOT), start).ifPresent(name ->
+                Dialogs.attempt("The post was not made", () -> {
+                    show(context.posts().create(type, name, material, sources));
+                    status(material.isBlank() ? "Write over the hints, or choose Write with AI" : "The material is kept with this post. See it under More.");
+                }));
     }
 
     private record StudyKey(long topic) { }
@@ -305,8 +389,16 @@ final class MainWindow {
             if (!java.nio.file.Files.exists(file)) {
                 throw new java.io.IOException("Its file is missing: " + file);
             }
-            openEditor(node.id(), node.title(), file, () -> Dialogs.attempt("The change time was not recorded",
+            MarkdownEditor editor = openEditor(node.id(), node.title(), file, () -> Dialogs.attempt("The change time was not recorded",
                     () -> context.workspace().touch(node)));
+            var post = context.posts().find(node);
+            if (post.isPresent()) {
+                PostBar bar = new PostBar(this, node, post.get(), editor);
+                editor.root().setTop(new VBox(bar.root(), editor.root().getTop()));
+                editor.root().getProperties().put(PostBar.class, bar);
+            } else if (isBrief(node)) {
+                editor.root().setTop(new VBox(briefBar(editor), editor.root().getTop()));
+            }
         });
     }
 
@@ -316,7 +408,32 @@ final class MainWindow {
         else Dialogs.attempt("The file could not be opened", () -> openEditor(entry.file(), entry.label(), entry.file(), () -> { }));
     }
 
-    private void openEditor(Object key, String title, java.nio.file.Path file, Runnable afterSave) throws Exception {
+    private boolean isBrief(Node node) throws Exception {
+        return node.parentId() != null && context.workspace().find(node.parentId()).filter(p -> NewsService.BRIEFS.equals(p.view())).isPresent();
+    }
+
+    /** A brief can get a short AI summary at the top. */
+    private javafx.scene.Node briefBar(MarkdownEditor editor) {
+        java.util.concurrent.Callable<sudasa.core.ai.AiRequest> request = () -> context.news().summarise(editor.source().getText(), context.settings().aiChoice());
+        java.util.function.BiConsumer<String, String> done = (text, by) -> {
+            editor.source().setText(NewsService.withSummary(editor.source().getText(), text, by));
+            editor.save();
+        };
+        Button ask = button("Add a short summary…", "Uses the AI you chose in Settings", () -> ai.ask("This brief", request, done));
+        ask.disableProperty().bind(ai.running());
+        HBox bar = new HBox(8, ask, new javafx.scene.control.MenuButton("Use my own chat", null, menuItem("Copy the brief for Claude or ChatGPT", () -> ai.copy(request)),
+                menuItem("Paste the answer", () -> ai.paste(request, done))));
+        bar.setPadding(new Insets(10, 16, 10, 16));
+        return bar;
+    }
+
+    private static javafx.scene.control.MenuItem menuItem(String text, Runnable action) {
+        var item = new javafx.scene.control.MenuItem(text);
+        item.setOnAction(e -> action.run());
+        return item;
+    }
+
+    private MarkdownEditor openEditor(Object key, String title, java.nio.file.Path file, Runnable afterSave) throws Exception {
         MarkdownEditor editor = new MarkdownEditor(file, context.settings().viewMode(), new MarkdownEditor.Host() {
             @Override public void status(String message) { MainWindow.this.status(message); }
             @Override public void openLink(String link) { MainWindow.this.openLink(link); }
@@ -326,6 +443,7 @@ final class MainWindow {
         editor.style(context.settings().theme() == Theme.DARK, context.settings().fontSize());
         addTab(key, title, editor.root());
         status("Ready");
+        return editor;
     }
 
     void openLink(String link) {
@@ -355,6 +473,7 @@ final class MainWindow {
 
     /** The tree item a tab shows, or null. */
     private static Long item(Tab tab) {
+        if (tab.getUserData() instanceof NewsKey key) return key.node();
         return tab.getUserData() instanceof Long id ? id : tab.getUserData() instanceof StudyKey key ? Long.valueOf(key.topic()) : null;
     }
 
@@ -397,6 +516,7 @@ final class MainWindow {
         openHome();
         applyAppearance();
         knowledge.start();
+        news.begin();
     }
 
     void runSearch(String text) {
@@ -420,6 +540,7 @@ final class MainWindow {
                         openStudy(topic).show(e);
                     }));
                 });
+                context.news().search(text, 30).forEach(s -> hits.add(new Hit(s.lead().title(), "News · " + String.join(", ", s.publishers()), "", () -> openStory(s))));
                 context.knowledge().search(text, null, 30).forEach(p -> hits.add(new Hit(p.source(), "Your study folders",
                         p.text().substring(0, Math.min(160, p.text().length())).replaceAll("\\s+", " "), () -> openFile(p.file()))));
                 return hits;
@@ -429,6 +550,14 @@ final class MainWindow {
         task.setOnFailed(e -> Dialogs.error("The search did not finish", task.getException()));
         status("Searching…");
         start("search", task);
+    }
+
+    void openStory(NewsService.Story story) {
+        Dialogs.attempt("The story could not be opened", () -> {
+            Node all = context.workspace().all().stream().filter(n -> NewsService.ALL.equals(n.view())).findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException("The News activity was deleted. Restore it from Settings, under Deleted items."));
+            openNews(all).show(story);
+        });
     }
 
     private record Hit(String title, String location, String excerpt, Runnable open) { }

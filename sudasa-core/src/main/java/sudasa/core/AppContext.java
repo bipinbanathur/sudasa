@@ -10,6 +10,8 @@ import java.sql.SQLException;
 import sudasa.core.ai.AiService;
 import sudasa.core.ai.Secrets;
 import sudasa.core.knowledge.KnowledgeBase;
+import sudasa.core.news.NewsService;
+import sudasa.core.posts.PostService;
 import sudasa.core.study.StudyService;
 
 /** Opens the user's data, holds it exclusively, and hands out the services. */
@@ -29,6 +31,8 @@ public final class AppContext implements AutoCloseable {
     private Settings settings;
     private PlanService plans;
     private StudyService studies;
+    private NewsService news;
+    private PostService posts;
     private AiService ai;
     private final KnowledgeBase knowledge;
     private InstructionFiles instructions;
@@ -73,6 +77,8 @@ public final class AppContext implements AutoCloseable {
             plans = new PlanService(opened);
             instructions = i;
             studies = new StudyService(opened, w, i);
+            news = new NewsService(opened, w, i);
+            posts = new PostService(opened, w, i, settings);
             ai = new AiService(opened, settings, new Secrets(paths.secrets()));
         } catch (IOException | SQLException | RuntimeException e) {
             opened.close();
@@ -83,6 +89,8 @@ public final class AppContext implements AutoCloseable {
     public AppPaths paths() { return paths; }
     public Workspace workspace() { return workspace; }
     public StudyService studies() { return studies; }
+    public NewsService news() { return news; }
+    public PostService posts() { return posts; }
     public AiService ai() { return ai; }
     public KnowledgeBase knowledge() { return knowledge; }
     public PlanService plans() { return plans; }

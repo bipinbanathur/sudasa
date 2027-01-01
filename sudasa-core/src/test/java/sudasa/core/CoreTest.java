@@ -229,4 +229,20 @@ class CoreTest {
         assertEquals("<h1>Law</h1>\n", md.toHtml("---\nname: law\ndescription: x\n---\n\n# Law"));
         assertTrue(md.toHtml("---\ntext").contains("<hr"));
     }
+
+    @Test void olderDataGetsTheNewPages() throws Exception {
+        Path file = temp.resolve("older.db");
+        try (Database old = new Database(file, Database.MIGRATIONS.subList(0, 3))) {
+            for (String[] top : new String[][] {{"news", "News", "World", "Saved Articles"}, {"social", "Social Media Posts", "LinkedIn", "My own"}}) {
+                long id = old.insert("INSERT INTO node(module, kind, title, position, created_at, updated_at) VALUES (?, 'ACTIVITY', ?, 0, 0, 0)", top[0], top[1]);
+                for (int i = 2; i < 4; i++) {
+                    old.update("INSERT INTO node(parent_id, module, kind, title, position, created_at, updated_at) VALUES (?, ?, 'FOLDER', ?, 0, 0, 0)", id, top[0], top[i]);
+                }
+            }
+        }
+        try (Database now = new Database(file)) {
+            assertEquals(java.util.Arrays.asList("news.all", "news.topic", "news.saved", "social.all", "social.LINKEDIN", null),
+                    now.query("SELECT view FROM node ORDER BY id", r -> r.getString(1)));
+        }
+    }
 }

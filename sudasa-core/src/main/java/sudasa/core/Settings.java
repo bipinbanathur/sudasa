@@ -25,6 +25,12 @@ public final class Settings {
         public String usualModel() { return usualModel; }
         @Override public String toString() { return label; }
     }
+    public enum NewsTiming {
+        ASK("Only when I ask"), START("When SuDasa starts"), REPEAT("When SuDasa starts, then every 3 hours");
+        private final String label;
+        NewsTiming(String label) { this.label = label; }
+        @Override public String toString() { return label; }
+    }
     public record KnowledgeFolder(String path, String label) { }
 
     public static final int MIN_FONT = 11;
@@ -105,6 +111,19 @@ public final class Settings {
     public void monthlyLimit(double dollars) throws SQLException {
         if (!(dollars >= 0 && dollars <= 1000)) throw new IllegalArgumentException("The monthly limit must be between 0 and 1000 dollars.");
         put("ai.limit", Double.toString(dollars));
+    }
+
+    public NewsTiming newsTiming() throws SQLException { return NewsTiming.valueOf(get("news.timing", NewsTiming.ASK.name())); }
+    public void newsTiming(NewsTiming value) throws SQLException { put("news.timing", value.name()); }
+
+    /** Whether the first news of a day also makes that day's brief. */
+    public boolean newsAutoBrief() throws SQLException { return get("news.brief.auto", "false").equals("true"); }
+    public void newsAutoBrief(boolean value) throws SQLException { put("news.brief.auto", Boolean.toString(value)); }
+
+    public int storiesPerTopic() throws SQLException { return Integer.parseInt(get("news.brief.stories", "5")); }
+    public void storiesPerTopic(int value) throws SQLException {
+        if (value < 1 || value > 20) throw new IllegalArgumentException("Choose between 1 and 20 stories.");
+        put("news.brief.stories", Integer.toString(value));
     }
 
     private static Path directory(String text) {
