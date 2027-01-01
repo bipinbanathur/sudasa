@@ -15,8 +15,10 @@ public final class ModuleRegistry {
             new Basic("plans", "Plans", "plans.all", List.of(
                     new ActivityModule.Folder("Annual", "plans.year"), new ActivityModule.Folder("Monthly", "plans.month"),
                     new ActivityModule.Folder("Weekly", "plans.week"), new ActivityModule.Folder("Daily", "plans.day"))),
-            new Basic("studies", "Studies & Research", null, plain("Subjects/Law", "Subjects/Technology",
-                    "Subjects/Economics", "Research Notes", "Questions")),
+            new Basic("studies", "Studies & Research", "studies.topic", List.of(
+                    new ActivityModule.Folder("Subjects", "studies.subjects"), new ActivityModule.Folder("Subjects/Law", "studies.topic"),
+                    new ActivityModule.Folder("Subjects/Technology", "studies.topic"), new ActivityModule.Folder("Subjects/Economics", "studies.topic"),
+                    new ActivityModule.Folder("Research Notes", null), new ActivityModule.Folder("Questions", "studies.questions"))),
             new Basic("social", "Social Media Posts", null, plain("Blogs", "LinkedIn", "Instagram", "YouTube")));
 
     private ModuleRegistry() { }

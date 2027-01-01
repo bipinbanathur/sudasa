@@ -81,7 +81,11 @@ public final class Workspace {
 
     public Node createFolder(Node parent, String title) throws SQLException {
         requireContainer(parent);
-        return find(insert(parent.id(), parent.module(), Node.Kind.FOLDER, clean(title), null)).orElseThrow();
+        return db.transaction(() -> {
+            long id = insert(parent.id(), parent.module(), Node.Kind.FOLDER, clean(title), null);
+            setView(id, viewInside(parent));
+            return find(id).orElseThrow();
+        });
     }
 
     public Node createDocument(Node parent, String title) throws SQLException, IOException {
@@ -139,6 +143,7 @@ public final class Workspace {
             if (inside) throw new IllegalArgumentException("An item can't be moved into itself.");
             db.update("UPDATE node SET parent_id = ?, position = ? WHERE id = ?",
                     newParent.id(), nextPosition(newParent.id()), node.id());
+            if (node.kind() == Node.Kind.FOLDER && (node.view() == null || node.view().equals("studies.topic"))) setView(node.id(), viewInside(newParent));
             db.update(SUBTREE + "UPDATE node SET module = ? WHERE id IN (SELECT id FROM sub)", node.id(), newParent.module());
             return null;
         });
@@ -229,6 +234,12 @@ public final class Workspace {
         long now = now();
         return db.insert("INSERT INTO node(parent_id, module, kind, title, file, position, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
                 parent, module, kind.name(), title, file, nextPosition(parent), now, now);
+    }
+
+    /** Folders inside Subjects, at any depth, are study topics. */
+    private static String viewInside(Node parent) {
+        boolean study = "studies.subjects".equals(parent.view()) || parent.kind() == Node.Kind.FOLDER && "studies.topic".equals(parent.view());
+        return study ? "studies.topic" : null;
     }
 
     private void setView(long id, String view) throws SQLException {

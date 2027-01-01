@@ -87,7 +87,44 @@ public final class Database implements AutoCloseable {
                         what TEXT NOT NULL,
                         created_at INTEGER NOT NULL
                     )""",
-                    "CREATE INDEX plan_event_item ON plan_event(item_id)"));
+                    "CREATE INDEX plan_event_item ON plan_event(item_id)"),
+            List.of("UPDATE node SET view = 'studies.topic' WHERE module = 'studies' AND kind = 'ACTIVITY'",
+                    """
+                    UPDATE node SET view = CASE title WHEN 'Subjects' THEN 'studies.subjects' WHEN 'Questions' THEN 'studies.questions' END
+                    WHERE module = 'studies' AND kind = 'FOLDER'
+                        AND parent_id IN (SELECT id FROM node WHERE module = 'studies' AND kind = 'ACTIVITY')""",
+                    """
+                    WITH RECURSIVE sub(id) AS (SELECT id FROM node WHERE view = 'studies.subjects'
+                        UNION SELECT n.id FROM node n JOIN sub ON n.parent_id = sub.id)
+                    UPDATE node SET view = 'studies.topic' WHERE kind = 'FOLDER' AND view IS NULL AND id IN (SELECT id FROM sub)""",
+                    """
+                    CREATE TABLE study_topic (
+                        node_id INTEGER PRIMARY KEY REFERENCES node(id),
+                        skill TEXT,
+                        folder TEXT NOT NULL DEFAULT ''
+                    )""",
+                    """
+                    CREATE TABLE study_entry (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        node_id INTEGER NOT NULL REFERENCES node(id),
+                        mode TEXT NOT NULL,
+                        question TEXT NOT NULL,
+                        answer TEXT,
+                        sources TEXT NOT NULL DEFAULT '',
+                        answered_by TEXT,
+                        created_at INTEGER NOT NULL
+                    )""",
+                    "CREATE INDEX study_entry_node ON study_entry(node_id)",
+                    """
+                    CREATE TABLE ai_usage (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        at INTEGER NOT NULL,
+                        provider TEXT NOT NULL,
+                        model TEXT NOT NULL,
+                        input_tokens INTEGER NOT NULL,
+                        output_tokens INTEGER NOT NULL,
+                        cost REAL
+                    )"""));
 
     public static final int SCHEMA_VERSION = MIGRATIONS.size();
 
@@ -95,8 +132,14 @@ public final class Database implements AutoCloseable {
     @FunctionalInterface public interface Work<T> { T run() throws SQLException; }
 
     private final Connection connection;
+    private final List<List<String>> migrations;
 
-    public Database(Path file) throws SQLException {
+    /** Opens the user's data. */
+    public Database(Path file) throws SQLException { this(file, MIGRATIONS); }
+
+    /** Opens a database with its own schema. */
+    Database(Path file, List<List<String>> migrations) throws SQLException {
+        this.migrations = migrations;
         connection = DriverManager.getConnection("jdbc:sqlite:" + file);
         try {
             try (Statement s = connection.createStatement()) {
@@ -112,13 +155,13 @@ public final class Database implements AutoCloseable {
 
     private void migrate() throws SQLException {
         int current = version();
-        if (current > SCHEMA_VERSION) {
+        if (current > migrations.size()) {
             throw new SQLException("This data was last used by a newer version of SuDasa (schema " + current
-                    + ", this version supports " + SCHEMA_VERSION + "). Please install the newer version.");
+                    + ", this version supports " + migrations.size() + "). Please install the newer version.");
         }
-        for (int v = current; v < SCHEMA_VERSION; v++) {
+        for (int v = current; v < migrations.size(); v++) {
             int next = v + 1;
-            List<String> statements = MIGRATIONS.get(v);
+            List<String> statements = migrations.get(v);
             transaction(() -> {
                 try (Statement s = connection.createStatement()) {
                     for (String sql : statements) s.execute(sql);
