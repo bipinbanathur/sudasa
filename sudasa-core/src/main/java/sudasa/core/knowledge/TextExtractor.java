@@ -32,6 +32,8 @@ import org.jsoup.nodes.Element;
 /** Reads the text of a document, keeping track of the page, slide or heading it came from. */
 final class TextExtractor {
 
+    static { org.apache.pdfbox.pdmodel.font.FontMappers.set(new BundledFont()); }
+
     /** {@code place} is what the user can look up, such as "page 12"; either field may be empty. */
     record Section(String place, String heading, String text) { }
 
