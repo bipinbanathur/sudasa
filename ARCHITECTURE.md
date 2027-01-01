@@ -13,5 +13,6 @@ Decisions:
 - **What a plan view shows** is decided only in `PlanService.Snapshot.inPeriod`.
 - **Schema changes** are appended to `Database.MIGRATIONS`. Released entries never change.
 - **The preview is closed off**: raw HTML is shown as text, and the page can't run scripts or load from the internet.
+- **JavaFX stays level with the newest Java.** Java 26 dropped `jdk.jsobject`, which JavaFX 21 took from the JDK; newer JavaFX brings its own.
 - **All dependencies must be real Java modules**, because jlink can't package automatic ones.
 - **Data is kept in the user folder, not Documents**, which Windows often syncs to OneDrive.
