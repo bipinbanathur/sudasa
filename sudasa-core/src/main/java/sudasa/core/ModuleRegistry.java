@@ -1,22 +1,29 @@
 package sudasa.core;
 
 import java.util.List;
+import java.util.stream.Stream;
 
 public final class ModuleRegistry {
     /** Key for activities the user adds. */
     public static final String CUSTOM = "custom";
 
-    private record Basic(String id, String title, List<String> initialFolders) implements ActivityModule { }
+    private record Basic(String id, String title, String view, List<Folder> initialFolders) implements ActivityModule { }
 
     private static final List<ActivityModule> STANDARD = List.of(
-            new Basic("news", "News", List.of("Daily Briefings", "World", "India", "Technology",
+            new Basic("news", "News", null, plain("Daily Briefings", "World", "India", "Technology",
                     "Law & Governance", "Saved Articles")),
-            new Basic("plans", "Plans", List.of("Annual", "Monthly", "Weekly", "Daily")),
-            new Basic("studies", "Studies & Research", List.of("Subjects/Law", "Subjects/Technology",
+            new Basic("plans", "Plans", "plans.all", List.of(
+                    new ActivityModule.Folder("Annual", "plans.year"), new ActivityModule.Folder("Monthly", "plans.month"),
+                    new ActivityModule.Folder("Weekly", "plans.week"), new ActivityModule.Folder("Daily", "plans.day"))),
+            new Basic("studies", "Studies & Research", null, plain("Subjects/Law", "Subjects/Technology",
                     "Subjects/Economics", "Research Notes", "Questions")),
-            new Basic("social", "Social Media Posts", List.of("Blogs", "LinkedIn", "Instagram", "YouTube")));
+            new Basic("social", "Social Media Posts", null, plain("Blogs", "LinkedIn", "Instagram", "YouTube")));
 
     private ModuleRegistry() { }
+
+    private static List<ActivityModule.Folder> plain(String... paths) {
+        return Stream.of(paths).map(p -> new ActivityModule.Folder(p, null)).toList();
+    }
 
     public static List<ActivityModule> standard() { return STANDARD; }
 }

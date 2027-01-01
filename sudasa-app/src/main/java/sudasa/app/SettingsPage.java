@@ -23,6 +23,8 @@ import javafx.stage.FileChooser;
 import javafx.util.StringConverter;
 import sudasa.core.InstructionFiles;
 import sudasa.core.Node;
+import sudasa.core.PlanItem;
+import sudasa.core.PlanService;
 import sudasa.core.Settings;
 
 final class SettingsPage {
@@ -35,7 +37,7 @@ final class SettingsPage {
         root.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
         Dialogs.attempt("The settings could not be loaded", () -> root.getTabs().addAll(
                 page("General", general()), page("Knowledge base", knowledge()), page("Instructions", instructions()),
-                page("Output folders", outputs()), page("Backup", backup()), page("Deleted items", deleted())));
+                page("Plan categories", categories()), page("Output folders", outputs()), page("Backup", backup()), page("Deleted items", deleted())));
     }
 
     TabPane root() { return root; }
@@ -263,7 +265,70 @@ final class SettingsPage {
             reload(list);
         }));
         restore.disableProperty().bind(list.getSelectionModel().selectedItemProperty().isNull());
-        return new VBox(12, note("Deleted activities and documents stay here until you restore them."), list, restore);
+        list.setPrefHeight(200);
+        ListView<PlanItem> plans = new ListView<>();
+        plans.setPrefHeight(200);
+        plans.setPlaceholder(new Label("No deleted plans"));
+        plans.setCellFactory(v -> new ListCell<>() {
+            @Override protected void updateItem(PlanItem i, boolean empty) {
+                super.updateItem(i, empty);
+                setText(empty || i == null ? null : i.type() + ": " + i.title());
+            }
+        });
+        Runnable reloadPlans = () -> Dialogs.attempt("The deleted plans could not be loaded",
+                () -> plans.getItems().setAll(window.context().plans().deleted()));
+        reloadPlans.run();
+        root.getSelectionModel().selectedItemProperty().addListener((o, a, b) -> reloadPlans.run());
+        root.sceneProperty().addListener((o, a, b) -> { if (b != null) reloadPlans.run(); });
+        Button restorePlan = button("Restore", () -> Dialogs.attempt("The plan was not restored", () -> {
+            window.context().plans().restore(plans.getSelectionModel().getSelectedItem());
+            reloadPlans.run();
+        }));
+        restorePlan.disableProperty().bind(plans.getSelectionModel().selectedItemProperty().isNull());
+        return new VBox(12, note("Deleted activities, documents and plans stay here until you restore them."),
+                list, restore, new Label("Plans"), plans, restorePlan);
+    }
+
+    private VBox categories() throws Exception {
+        ListView<PlanService.Category> list = new ListView<>();
+        list.setPrefHeight(260);
+        list.setPlaceholder(new Label("No categories"));
+        Dialogs.Action reload = () -> list.getItems().setAll(window.context().plans().categories());
+        reload.run();
+        Button add = button("Add category…", () -> Dialogs.ask("Name of the new category", "").ifPresent(name ->
+                Dialogs.attempt("The category was not added", () -> {
+                    window.context().plans().addCategory(null, name);
+                    reload.run();
+                })));
+        Button inside = button("Add sub-category…", () -> {
+            var parent = list.getSelectionModel().getSelectedItem();
+            Dialogs.ask("New sub-category in " + parent.path().split(" › ")[0], "").ifPresent(name ->
+                    Dialogs.attempt("The sub-category was not added", () -> {
+                        window.context().plans().addCategory(parent, name);
+                        reload.run();
+                    }));
+        });
+        Button rename = button("Rename…", () -> {
+            var chosen = list.getSelectionModel().getSelectedItem();
+            Dialogs.ask("Rename " + chosen.path(), chosen.name()).ifPresent(name ->
+                    Dialogs.attempt("The category was not renamed", () -> {
+                        window.context().plans().renameCategory(chosen, name);
+                        reload.run();
+                    }));
+        });
+        Button delete = button("Delete…", () -> {
+            var chosen = list.getSelectionModel().getSelectedItem();
+            if (Dialogs.confirm("Delete " + chosen.path() + "?", chosen.parentId() == null
+                    ? "Its sub-categories go too. The plans in it are kept, without a category. This can't be undone."
+                    : "The plans in it move to the category above. This can't be undone.", "Delete")) {
+                Dialogs.attempt("The category was not deleted", () -> {
+                    window.context().plans().deleteCategory(chosen);
+                    reload.run();
+                });
+            }
+        });
+        for (Button b : new Button[] {inside, rename, delete}) b.disableProperty().bind(list.getSelectionModel().selectedItemProperty().isNull());
+        return new VBox(12, note("Categories and sub-categories for your plans."), list, new HBox(8, add, inside, rename, delete));
     }
 
     private void reload(ListView<Node> list) {

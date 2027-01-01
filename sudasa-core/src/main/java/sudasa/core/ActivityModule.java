@@ -10,6 +10,11 @@ public interface ActivityModule {
     /** Stable key stored in the database. Never change it once released. */
     String id();
     String title();
-    /** Sub-activities created the first time the module is seen. Use "A/B" for nesting. */
-    List<String> initialFolders();
+    /** Page opened by the activity itself, or null. */
+    String view();
+    /** Sub-activities created the first time the module is seen. */
+    List<Folder> initialFolders();
+
+    /** Use "A/B" in the path for nesting. The view is the page the folder opens, or null. */
+    record Folder(String path, String view) { }
 }

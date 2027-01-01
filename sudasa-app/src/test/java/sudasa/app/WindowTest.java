@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -24,6 +25,7 @@ import org.junit.jupiter.api.io.TempDir;
 import sudasa.core.AppContext;
 import sudasa.core.AppPaths;
 import sudasa.core.Node;
+import sudasa.core.PlanItem;
 import sudasa.core.Settings;
 
 /** Drives the real window. Opens windows on screen, so it runs only with -Dsudasa.ui.tests=true. */
@@ -178,5 +180,64 @@ class WindowTest {
         fx(() -> { window.reloadEverything(); return null; });
         assertTrue(fx(() -> window.tree().view().getRoot().getChildren().stream().noneMatch(i -> i.getValue().title().equals("Later"))));
         assertEquals(1, fx(() -> window.tabs().getTabs().size()));
+    }
+
+    @Test void plansFromEntryToHome() throws Exception {
+        LocalDate today = LocalDate.now();
+        PlansPage year = fx(() -> window.openPlans("plans.year"));
+        PlanItem goal = fx(() -> {
+            year.quick().setText("Pass the LLB entrance");
+            year.quick().fireEvent(new javafx.event.ActionEvent());
+            return year.selected();
+        });
+        assertEquals("Pass the LLB entrance", goal.title());
+        var plans = app.plans();
+        PlanItem project = plans.createInside(goal, "Constitutional law");
+        plans.update(plans.createInside(project, "Read the basic structure cases").withStatus(PlanItem.Status.COMPLETED));
+        plans.update(plans.createInside(project, "Write notes").withPercent(40));
+        plans.update(plans.createInside(goal, "Mock tests").withStatus(PlanItem.Status.BLOCKED));
+        fx(() -> { year.refresh(); return null; });
+        assertTrue(year.summary().startsWith("1 of 5 completed  ·  35% progress"), year.summary());
+
+        // Typing survives a refresh and is stored when the selection moves.
+        fx(() -> {
+            year.select(project.id());
+            year.detail().description().setText("Articles 13, 32 and 368");
+            year.refresh();
+            return null;
+        });
+        assertEquals("Articles 13, 32 and 368", fx(() -> year.detail().description().getText()));
+        fx(() -> { year.select(goal.id()); return null; });
+        assertEquals("Articles 13, 32 and 368", plans.find(project.id()).orElseThrow().description());
+        fx(() -> { year.detail().status().setValue(PlanItem.Status.IN_PROGRESS); return null; });
+        assertEquals(PlanItem.Status.IN_PROGRESS, plans.find(goal.id()).orElseThrow().status());
+        plans.addComment(goal, "Form opens in March.");
+        fx(() -> { year.refresh(); return null; });
+        shot("plans-year");
+
+        // Notes open as a document in the tree.
+        fx(() -> { year.detail().openNotes(); return null; });
+        assertEquals("Pass the LLB entrance", fx(() -> window.tabs().getSelectionModel().getSelectedItem().getText()));
+
+        PlanItem late = plans.create("Renew passport", PlanItem.Period.DAY, today.minusDays(3), 1L);
+        PlanItem gym = plans.create("Walk 30 minutes", PlanItem.Period.DAY, today, 3L);
+        plans.update(gym.withRepeat(PlanItem.Repeat.DAILY));
+        PlansPage day = fx(() -> window.openPlans("plans.day"));
+        fx(() -> { day.select(gym.id()); return null; });
+        shot("plans-day");
+        fx(() -> { day.detail().status().setValue(PlanItem.Status.COMPLETED); return null; });
+        assertEquals(2, plans.search("walk", 9).size());
+        fx(() -> { window.openHome(); return null; });
+        shot("home-plans");
+
+        fx(() -> { window.openPlan(late); return null; });
+        assertEquals(late.id(), fx(() -> window.openPlans(PlansPage.ALL).selected().id()));
+        shot("plans-all");
+        plans.delete(late);
+        fx(() -> { window.openPlans(PlansPage.ALL).refresh(); return null; });
+        assertNull(fx(() -> window.openPlans(PlansPage.ALL).selected()));
+        for (String view : List.of("plans.month", "plans.week")) fx(() -> window.openPlans(view));
+        fx(() -> { window.runSearch("articles 368"); return null; });
+        await("plan found", () -> window.status().equals("1 result"));
     }
 }

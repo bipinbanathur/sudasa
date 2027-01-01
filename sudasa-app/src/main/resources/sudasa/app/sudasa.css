@@ -5,3 +5,5 @@
 .status-bar .label { -fx-font-size: 0.9em; -fx-text-fill: -color-fg-muted; }
 .markdown-source { -fx-font-family: "Consolas"; -fx-background-radius: 0; -fx-background-insets: 0; -fx-border-width: 0; }
 #navigation { -fx-border-width: 0; }
+.tree-table-row-cell.overdue .tree-table-cell { -fx-text-fill: -color-danger-fg; }
+.tree-table-row-cell.closed .tree-table-cell { -fx-text-fill: -color-fg-subtle; }
