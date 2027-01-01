@@ -12,7 +12,7 @@ $version = ([xml](Get-Content pom.xml)).project.version
 Copy-Item "sudasa-app\target\sudasa-app-$version.jar" sudasa-app\target\jars
 if (Test-Path dist) { Remove-Item dist -Recurse -Force }
 Run 'jpackage' @('--type', 'app-image', '--name', 'SuDasa', '--app-version', $version, '--dest', 'dist',
-    '--input', 'sudasa-app\target\jars', '--main-jar', "sudasa-app-$version.jar", '--main-class', 'sudasa.app.Main',
+    '--input', 'sudasa-app\target\jars', '--main-jar', "sudasa-app-$version.jar", '--main-class', 'com.base13.sudasa.app.Main',
     '--module-path', 'sudasa-app\target\javafx',
     '--add-modules', 'javafx.controls,javafx.web,java.sql,java.logging,java.net.http,java.naming,java.management,java.desktop,java.xml.crypto,jdk.unsupported,jdk.jsobject,jdk.xml.dom,jdk.crypto.ec,jdk.crypto.mscapi,jdk.charsets,jdk.zipfs,jdk.localedata',
     '--jlink-options', '--strip-debug --no-header-files --no-man-pages --include-locales=en,hi',

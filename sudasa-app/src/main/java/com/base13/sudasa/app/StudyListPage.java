@@ -1,0 +1,98 @@
+package com.base13.sudasa.app;
+
+import java.util.List;
+import java.util.Optional;
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
+import javafx.scene.control.Button;
+import javafx.scene.control.Hyperlink;
+import javafx.scene.control.Label;
+import javafx.scene.control.ScrollPane;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.VBox;
+import com.base13.sudasa.core.Node;
+import com.base13.sudasa.core.study.StudyService;
+
+/** All subjects with their topics, or all open questions. */
+final class StudyListPage implements Page {
+
+    static final String SUBJECTS = "studies.subjects";
+    static final String QUESTIONS = "studies.questions";
+
+    private final MainWindow window;
+    private final String view;
+    private final VBox content = new VBox(8);
+    private final ScrollPane root = new ScrollPane(content);
+
+    StudyListPage(MainWindow window, String view) {
+        this.window = window;
+        this.view = view;
+        content.setPadding(new Insets(24, 32, 32, 32));
+        root.setFitToWidth(true);
+    }
+
+    ScrollPane root() { return root; }
+    String title() { return view.equals(SUBJECTS) ? "Subjects" : "Open questions"; }
+
+    @Override public void refresh() {
+        Label title = new Label(title());
+        title.getStyleClass().add("title-2");
+        content.getChildren().setAll(title);
+        Dialogs.attempt("The page could not be loaded", () -> {
+            if (view.equals(SUBJECTS)) subjects();
+            else questions();
+        });
+    }
+
+    private void subjects() throws Exception {
+        List<Node> nodes = window.context().workspace().all();
+        Optional<Node> top = nodes.stream().filter(n -> SUBJECTS.equals(n.view())).findFirst();
+        if (top.isEmpty()) return;
+        Button add = new Button("New subject…");
+        add.setOnAction(e -> Dialogs.ask("Name of the new subject", "").ifPresent(name -> Dialogs.attempt("The subject was not added",
+                () -> window.show(window.context().workspace().createFolder(top.get(), name)))));
+        content.getChildren().addAll(note("Open a subject to search your study folders, ask questions and keep the answers. "
+                + "Right-click a subject on the left to add topics inside it."), add);
+        addTopics(nodes, top.get().id(), 0);
+    }
+
+    private void addTopics(List<Node> nodes, long parent, int depth) {
+        for (Node n : nodes) {
+            if (n.isDocument() || n.parentId() == null || n.parentId() != parent) continue;
+            Hyperlink link = new Hyperlink(n.title());
+            link.setOnAction(e -> window.show(n));
+            VBox.setMargin(link, new Insets(0, 0, 0, depth * 24));
+            content.getChildren().add(link);
+            addTopics(nodes, n.id(), depth + 1);
+        }
+    }
+
+    private void questions() throws Exception {
+        List<StudyService.Entry> open = window.context().studies().openQuestions();
+        content.getChildren().add(note(open.isEmpty() ? "No open questions. On a subject's page, write a question and choose Keep as open question."
+                : "Questions you kept to answer later."));
+        for (StudyService.Entry q : open) {
+            Optional<Node> topic = window.context().workspace().find(q.topicId());
+            if (topic.isEmpty()) continue;
+            Hyperlink link = new Hyperlink(q.question().lines().findFirst().orElse(""));
+            link.setWrapText(true);
+            link.setOnAction(e -> {
+                window.tree().refresh(topic.get().id());
+                window.openStudy(topic.get()).show(q);
+            });
+            Label where = new Label(topic.get().title());
+            where.setMinWidth(javafx.scene.layout.Region.USE_PREF_SIZE);
+            where.getStyleClass().addAll("text-small", "text-muted");
+            HBox row = new HBox(10, link, where);
+            row.setAlignment(Pos.CENTER_LEFT);
+            content.getChildren().add(row);
+        }
+    }
+
+    private static Label note(String text) {
+        Label label = new Label(text);
+        label.setWrapText(true);
+        label.getStyleClass().add("text-muted");
+        return label;
+    }
+}

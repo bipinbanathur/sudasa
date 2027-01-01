@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0">
   <modelVersion>4.0.0</modelVersion>
-  <parent><groupId>sudasa</groupId><artifactId>sudasa</artifactId><version>0.4.0</version></parent>
+  <parent><groupId>com.base13.sudasa</groupId><artifactId>sudasa</artifactId><version>0.4.1</version></parent>
   <artifactId>sudasa-app</artifactId>
   <dependencies>
-    <dependency><groupId>sudasa</groupId><artifactId>sudasa-core</artifactId><version>${project.version}</version></dependency>
+    <dependency><groupId>com.base13.sudasa</groupId><artifactId>sudasa-core</artifactId><version>${project.version}</version></dependency>
     <dependency><groupId>org.openjfx</groupId><artifactId>javafx-controls</artifactId><version>${javafx.version}</version></dependency>
     <dependency><groupId>org.openjfx</groupId><artifactId>javafx-web</artifactId><version>${javafx.version}</version></dependency>
     <dependency><groupId>io.github.mkpaz</groupId><artifactId>atlantafx-base</artifactId><version>2.1.0</version></dependency>
