@@ -7,6 +7,10 @@ import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.sql.SQLException;
+import sudasa.core.ai.AiService;
+import sudasa.core.ai.Secrets;
+import sudasa.core.knowledge.KnowledgeBase;
+import sudasa.core.study.StudyService;
 
 /** Opens the user's data, holds it exclusively, and hands out the services. */
 public final class AppContext implements AutoCloseable {
@@ -23,6 +27,10 @@ public final class AppContext implements AutoCloseable {
     private Database db;
     private Workspace workspace;
     private Settings settings;
+    private PlanService plans;
+    private StudyService studies;
+    private AiService ai;
+    private final KnowledgeBase knowledge;
     private InstructionFiles instructions;
 
     public AppContext(AppPaths paths) throws IOException, SQLException {
@@ -38,7 +46,14 @@ public final class AppContext implements AutoCloseable {
             }
             if (lock == null) throw new AlreadyRunningException();
             backups = new BackupService(paths);
-            open();
+            KnowledgeBase index = new KnowledgeBase(paths.index());
+            try {
+                open();
+            } catch (IOException | SQLException | RuntimeException e) {
+                index.close();
+                throw e;
+            }
+            knowledge = index;
         } catch (IOException | SQLException | RuntimeException e) {
             lockChannel.close();
             throw e;
@@ -55,7 +70,10 @@ public final class AppContext implements AutoCloseable {
             db = opened;
             workspace = w;
             settings = new Settings(opened);
+            plans = new PlanService(opened);
             instructions = i;
+            studies = new StudyService(opened, w, i);
+            ai = new AiService(opened, settings, new Secrets(paths.secrets()));
         } catch (IOException | SQLException | RuntimeException e) {
             opened.close();
             throw e;
@@ -64,6 +82,10 @@ public final class AppContext implements AutoCloseable {
 
     public AppPaths paths() { return paths; }
     public Workspace workspace() { return workspace; }
+    public StudyService studies() { return studies; }
+    public AiService ai() { return ai; }
+    public KnowledgeBase knowledge() { return knowledge; }
+    public PlanService plans() { return plans; }
     public Settings settings() { return settings; }
     public InstructionFiles instructions() { return instructions; }
 
@@ -91,6 +113,7 @@ public final class AppContext implements AutoCloseable {
     @Override public void close() throws SQLException, IOException {
         try {
             db.close();
+            knowledge.close();
         } finally {
             lockChannel.close();
         }

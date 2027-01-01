@@ -19,7 +19,7 @@ public final class Workspace {
     public record SearchHit(Node node, String location, String excerpt) { }
 
     private static final Logger LOG = Logger.getLogger(Workspace.class.getName());
-    private static final String COLUMNS = "id, parent_id, module, kind, title, file, position, created_at, updated_at";
+    private static final String COLUMNS = "id, parent_id, module, kind, title, file, position, view, created_at, updated_at";
     /** All descendants of a node, itself included. */
     private static final String SUBTREE = "WITH RECURSIVE sub(id) AS (SELECT ? UNION SELECT n.id FROM node n JOIN sub ON n.parent_id = sub.id) ";
 
@@ -39,11 +39,12 @@ public final class Workspace {
             db.transaction(() -> {
                 if (db.update("INSERT OR IGNORE INTO module_seen(id) VALUES (?)", module.id()) == 0) return null;
                 long top = insert(null, module.id(), Node.Kind.ACTIVITY, module.title(), null);
+                setView(top, module.view());
                 Map<String, Long> made = new HashMap<>();
-                for (String path : module.initialFolders()) {
+                for (ActivityModule.Folder folder : module.initialFolders()) {
                     long parent = top;
                     StringBuilder key = new StringBuilder();
-                    for (String part : path.split("/")) {
+                    for (String part : folder.path().split("/")) {
                         key.append('/').append(part);
                         Long existing = made.get(key.toString());
                         if (existing == null) {
@@ -52,6 +53,7 @@ public final class Workspace {
                         }
                         parent = existing;
                     }
+                    setView(parent, folder.view());
                 }
                 return null;
             });
@@ -79,7 +81,11 @@ public final class Workspace {
 
     public Node createFolder(Node parent, String title) throws SQLException {
         requireContainer(parent);
-        return find(insert(parent.id(), parent.module(), Node.Kind.FOLDER, clean(title), null)).orElseThrow();
+        return db.transaction(() -> {
+            long id = insert(parent.id(), parent.module(), Node.Kind.FOLDER, clean(title), null);
+            setView(id, viewInside(parent));
+            return find(id).orElseThrow();
+        });
     }
 
     public Node createDocument(Node parent, String title) throws SQLException, IOException {
@@ -137,6 +143,7 @@ public final class Workspace {
             if (inside) throw new IllegalArgumentException("An item can't be moved into itself.");
             db.update("UPDATE node SET parent_id = ?, position = ? WHERE id = ?",
                     newParent.id(), nextPosition(newParent.id()), node.id());
+            if (node.kind() == Node.Kind.FOLDER && (node.view() == null || node.view().equals("studies.topic"))) setView(node.id(), viewInside(newParent));
             db.update(SUBTREE + "UPDATE node SET module = ? WHERE id IN (SELECT id FROM sub)", node.id(), newParent.module());
             return null;
         });
@@ -201,7 +208,7 @@ public final class Workspace {
         return titleHits.stream().limit(limit).toList();
     }
 
-    private static String excerpt(String body, List<String> words) {
+    static String excerpt(String body, List<String> words) {
         return body.lines().filter(line -> {
             String lower = line.toLowerCase(Locale.ROOT);
             return words.stream().anyMatch(lower::contains);
@@ -229,6 +236,16 @@ public final class Workspace {
                 parent, module, kind.name(), title, file, nextPosition(parent), now, now);
     }
 
+    /** Folders inside Subjects, at any depth, are study topics. */
+    private static String viewInside(Node parent) {
+        boolean study = "studies.subjects".equals(parent.view()) || parent.kind() == Node.Kind.FOLDER && "studies.topic".equals(parent.view());
+        return study ? "studies.topic" : null;
+    }
+
+    private void setView(long id, String view) throws SQLException {
+        db.update("UPDATE node SET view = ? WHERE id = ?", view, id);
+    }
+
     private int nextPosition(Long parent) throws SQLException {
         return db.query("SELECT COALESCE(MAX(position), -1) + 1 FROM node WHERE parent_id IS ?", r -> r.getInt(1), parent).getFirst();
     }
@@ -237,7 +254,7 @@ public final class Workspace {
         if (parent.isDocument()) throw new IllegalArgumentException("Choose an activity or folder, not a document.");
     }
 
-    private static String clean(String title) {
+    static String clean(String title) {
         String t = title == null ? "" : title.replaceAll("\\s+", " ").strip();
         if (t.isEmpty()) throw new IllegalArgumentException("Please enter a name.");
         if (t.length() > 200) throw new IllegalArgumentException("Please use a name of at most 200 characters.");
@@ -250,7 +267,7 @@ public final class Workspace {
         long parent = r.getLong("parent_id");
         Long parentId = r.wasNull() ? null : parent;
         return new Node(r.getLong("id"), parentId, r.getString("module"), Node.Kind.valueOf(r.getString("kind")),
-                r.getString("title"), r.getString("file"), r.getInt("position"),
+                r.getString("title"), r.getString("file"), r.getInt("position"), r.getString("view"),
                 Instant.ofEpochMilli(r.getLong("created_at")), Instant.ofEpochMilli(r.getLong("updated_at")));
     }
 }

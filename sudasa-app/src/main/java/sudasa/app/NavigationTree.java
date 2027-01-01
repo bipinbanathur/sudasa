@@ -40,7 +40,7 @@ final class NavigationTree {
         view.setOnKeyPressed(e -> {
             Node node = selected();
             if (node == null) return;
-            if (e.getCode() == KeyCode.ENTER && node.isDocument()) window.openDocument(node);
+            if (e.getCode() == KeyCode.ENTER && (node.isDocument() || node.view() != null)) window.open(node);
             else if (e.getCode() == KeyCode.F2) rename(node);
             else if (e.getCode() == KeyCode.DELETE) delete(node);
             else return;
@@ -180,6 +180,7 @@ final class NavigationTree {
 
     private ContextMenu menu(Node node) {
         ContextMenu menu = new ContextMenu();
+        if (node.view() != null) menu.getItems().add(item("Open", () -> window.open(node)));
         if (node.isDocument()) {
             menu.getItems().addAll(item("Open", () -> window.openDocument(node)), item("Copy link", () -> {
                 ClipboardContent content = new ClipboardContent();
@@ -200,8 +201,15 @@ final class NavigationTree {
     private final class Cell extends TreeCell<Node> {
         Cell() {
             setOnMouseClicked(e -> {
-                if (!isEmpty() && e.getButton() == MouseButton.PRIMARY && getItem().isDocument()) window.openDocument(getItem());
+                if (isEmpty() || e.getButton() != MouseButton.PRIMARY || e.getTarget() instanceof javafx.scene.Node n && inArrow(n)) return;
+                window.open(getItem());
             });
+        }
+
+        /** The arrow only expands and collapses; it doesn't open the item. */
+        private boolean inArrow(javafx.scene.Node target) {
+            for (javafx.scene.Node n = target; n != null && n != this; n = n.getParent()) if (n == getDisclosureNode()) return true;
+            return false;
         }
 
         @Override protected void updateItem(Node node, boolean empty) {

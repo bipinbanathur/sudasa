@@ -1,0 +1,421 @@
+package sudasa.app;
+
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import javafx.beans.property.ReadOnlyObjectWrapper;
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
+import javafx.scene.control.Button;
+import javafx.scene.control.CheckBox;
+import javafx.scene.control.ComboBox;
+import javafx.scene.control.ContextMenu;
+import javafx.scene.control.Label;
+import javafx.scene.control.MenuItem;
+import javafx.scene.control.ProgressBar;
+import javafx.scene.control.SeparatorMenuItem;
+import javafx.scene.control.SplitPane;
+import javafx.scene.control.TextField;
+import javafx.scene.control.TreeItem;
+import javafx.scene.control.TreeTableCell;
+import javafx.scene.control.TreeTableColumn;
+import javafx.scene.control.TreeTableRow;
+import javafx.scene.control.TreeTableView;
+import javafx.scene.input.KeyCode;
+import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
+import javafx.scene.layout.VBox;
+import sudasa.core.PlanItem;
+import sudasa.core.PlanItem.Period;
+import sudasa.core.PlanItem.Status;
+import sudasa.core.PlanService;
+import sudasa.core.PlanService.Category;
+
+/** One plan view: a year, month, week or day, or everything. The chosen item's details are on the right. */
+final class PlansPage implements Page {
+
+    static final String ALL = "plans.all";
+    static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("d MMM yyyy");
+
+    private enum Show {
+        EVERYTHING("Everything"), OPEN("Open"), OVERDUE("Overdue"), SOON("Due in 7 days"), BLOCKED("Blocked"),
+        NO_DATE("No due date"), DONE("Completed");
+        private final String label;
+        Show(String label) { this.label = label; }
+        @Override public String toString() { return label; }
+
+        boolean accepts(PlanItem i, LocalDate today) {
+            return switch (this) {
+                case EVERYTHING -> true;
+                case OPEN -> i.status().open();
+                case OVERDUE -> i.overdue(today);
+                case SOON -> i.status().open() && i.due() != null && !i.due().isBefore(today) && !i.due().isAfter(today.plusDays(7));
+                case BLOCKED -> i.status() == Status.BLOCKED;
+                case NO_DATE -> i.status().open() && i.due() == null;
+                case DONE -> i.status() == Status.COMPLETED;
+            };
+        }
+    }
+
+    private static final Category ANY = new Category(-1, null, "", "All categories");
+
+    private final MainWindow window;
+    /** Null for the view of everything. */
+    private final Period period;
+    private LocalDate day = LocalDate.now();
+    private final BorderPane root = new BorderPane();
+    private final SplitPane split = new SplitPane();
+    private final TreeTableView<PlanItem> table = new TreeTableView<>(new TreeItem<>());
+    private final Label heading = new Label();
+    private final Label summary = new Label();
+    private final ComboBox<Category> category = new ComboBox<>();
+    private final ComboBox<Show> show = new ComboBox<>();
+    private final TextField quick = new TextField();
+    private final Set<Long> collapsed = new HashSet<>();
+    private final PlanDetail detail;
+    private PlanService.Snapshot all;
+    private Map<Long, String> categoryNames = Map.of();
+    private boolean refreshing;
+
+    PlansPage(MainWindow window, String view) {
+        this.window = window;
+        this.period = ALL.equals(view) ? null : Period.valueOf(view.substring("plans.".length()).toUpperCase(java.util.Locale.ROOT));
+        this.detail = new PlanDetail(window, this::refresh, () -> select(-1));
+        heading.getStyleClass().add("title-3");
+        summary.getStyleClass().add("text-muted");
+
+        HBox top = new HBox(8);
+        top.setAlignment(Pos.CENTER_LEFT);
+        if (period != null) {
+            top.getChildren().addAll(button("‹", () -> go(period.move(day, -1))), button(period == Period.DAY ? "Today" : "This " + period.toString().toLowerCase(java.util.Locale.ROOT), this::today),
+                    button("›", () -> go(period.move(day, 1))));
+        }
+        Region space = new Region();
+        HBox.setHgrow(space, Priority.ALWAYS);
+        show.getItems().setAll(Show.values());
+        show.setValue(Show.EVERYTHING);
+        category.getItems().setAll(ANY);
+        category.setValue(ANY);
+        show.setOnAction(e -> refresh());
+        category.setOnAction(e -> refresh());
+        top.getChildren().addAll(heading, space, category, show);
+
+        quick.setPromptText(switch (period) {
+            case null -> "Add an item without a date, then press Enter";
+            case YEAR -> "Add a goal for this year, then press Enter";
+            case MONTH -> "Add something for this month, then press Enter";
+            case WEEK -> "Add a task for this week, then press Enter";
+            case DAY -> "Add a task for this day, then press Enter";
+        });
+        quick.setOnAction(e -> add());
+        HBox.setHgrow(quick, Priority.ALWAYS);
+        HBox adding = new HBox(8, quick, button("Add", this::add));
+        VBox header = new VBox(10, top, adding, summary);
+        header.setPadding(new Insets(14, 16, 10, 16));
+        root.setTop(header);
+
+        buildTable();
+        split.getItems().setAll(table);
+        root.setCenter(split);
+        refresh();
+    }
+
+    BorderPane root() { return root; }
+    TreeTableView<PlanItem> table() { return table; }
+    PlanDetail detail() { return detail; }
+    TextField quick() { return quick; }
+    String summary() { return summary.getText(); }
+    String title() { return period == null ? "All plans" : period + " plan"; }
+
+    /** Stores text still being typed. False when it was refused. */
+    @Override public boolean save() { return detail.save(); }
+
+    private static Button button(String text, Runnable action) {
+        Button b = new Button(text);
+        b.setOnAction(e -> action.run());
+        return b;
+    }
+
+    void today() { go(LocalDate.now()); }
+
+    void go(LocalDate to) {
+        if (!save()) return;
+        day = to;
+        refresh();
+    }
+
+    private String periodTitle() {
+        return switch (period) {
+            case null -> "All plans";
+            case YEAR -> String.valueOf(day.getYear());
+            case MONTH -> day.format(DateTimeFormatter.ofPattern("MMMM yyyy"));
+            case WEEK -> period.first(day).format(DateTimeFormatter.ofPattern("d MMM")) + " – " + DATE.format(period.last(day));
+            case DAY -> day.format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy"));
+        };
+    }
+
+    private void add() {
+        if (quick.getText().isBlank() || !save()) return;
+        Dialogs.attempt("The item was not added", () -> {
+            Long in = category.getValue() == ANY ? null : Long.valueOf(category.getValue().id());
+            PlanItem item = window.context().plans().create(quick.getText(), period == null ? Period.DAY : period, period == null ? null : day, in);
+            quick.clear();
+            if (!show.getValue().accepts(item, LocalDate.now())) show.setValue(Show.EVERYTHING);
+            refresh();
+            select(item.id());
+        });
+    }
+
+    /** Shows one item, clearing filters that would hide it. */
+    void reveal(long id) {
+        show.setValue(Show.EVERYTHING);
+        category.setValue(ANY);
+        for (PlanItem i = all.get(id); i != null; i = i.parentId() == null ? null : all.get(i.parentId())) collapsed.remove(i.id());
+        refresh();
+        select(id);
+    }
+
+    @Override public void refresh() {
+        if (refreshing) return;
+        refreshing = true;
+        try {
+            Dialogs.attempt("The plans could not be loaded", this::load);
+        } finally {
+            refreshing = false;
+        }
+        PlanItem chosen = selected();
+        showDetail(chosen);
+    }
+
+    private void load() throws Exception {
+        PlanItem before = selected();
+        LocalDate today = LocalDate.now();
+        PlanService plans = window.context().plans();
+        List<Category> categories = new ArrayList<>(plans.categories());
+        categoryNames = new HashMap<>();
+        categories.forEach(c -> categoryNames.put(c.id(), c.path()));
+        Category wanted = category.getValue();
+        categories.addFirst(ANY);
+        category.getItems().setAll(categories);
+        category.setValue(categories.stream().filter(c -> wanted != null && c.id() == wanted.id()).findFirst().orElse(ANY));
+        Set<Long> accepted = new HashSet<>();
+        for (Category c : categories) {
+            if (c.id() == category.getValue().id() || c.parentId() != null && c.parentId() == category.getValue().id()) accepted.add(c.id());
+        }
+
+        all = plans.load();
+        Set<Long> shown = new HashSet<>();
+        if (period == null) all.all().forEach(i -> shown.add(i.id()));
+        else shown.addAll(all.inPeriod(period, day, today));
+        shown.removeIf(id -> {
+            PlanItem i = all.get(id);
+            return !show.getValue().accepts(i, today) || category.getValue() != ANY && !accepted.contains(i.categoryId());
+        });
+
+        List<PlanItem> ordered = shown.stream().map(all::get).sorted(PlanService.ORDER).toList();
+        Map<Long, TreeItem<PlanItem>> rows = new HashMap<>();
+        for (PlanItem i : ordered) {
+            TreeItem<PlanItem> row = new TreeItem<>(i);
+            row.setExpanded(!collapsed.contains(i.id()));
+            row.expandedProperty().addListener((o, was, is) -> { if (is) collapsed.remove(i.id()); else collapsed.add(i.id()); });
+            rows.put(i.id(), row);
+        }
+        TreeItem<PlanItem> top = new TreeItem<>();
+        for (PlanItem i : ordered) {
+            Long parent = all.nearestParent(i, shown);
+            (parent == null ? top : rows.get(parent)).getChildren().add(rows.get(i.id()));
+        }
+        table.setRoot(top);
+        if (before != null && rows.containsKey(before.id())) table.getSelectionModel().select(rows.get(before.id()));
+
+        heading.setText(periodTitle());
+        List<PlanItem> counted = ordered.stream().filter(i -> i.status() != Status.CANCELLED).toList();
+        long done = counted.stream().filter(i -> i.status() == Status.COMPLETED).count();
+        long late = counted.stream().filter(i -> i.overdue(today)).count();
+        long blocked = counted.stream().filter(i -> i.status() == Status.BLOCKED).count();
+        double average = top.getChildren().stream().map(TreeItem::getValue).filter(i -> i.status() != Status.CANCELLED)
+                .mapToInt(all::progress).average().orElse(0);
+        summary.setText(counted.isEmpty() ? "Nothing here yet" : done + " of " + counted.size() + " completed  ·  " + Math.round(average) + "% progress"
+                + (late > 0 ? "  ·  " + late + " overdue" : "") + (blocked > 0 ? "  ·  " + blocked + " blocked" : ""));
+    }
+
+    PlanItem selected() {
+        TreeItem<PlanItem> row = table.getSelectionModel().getSelectedItem();
+        return row == null ? null : row.getValue();
+    }
+
+    void select(long id) {
+        TreeItem<PlanItem> row = find(table.getRoot(), id);
+        if (row == null) {
+            table.getSelectionModel().clearSelection();
+            return;
+        }
+        for (TreeItem<PlanItem> p = row.getParent(); p != null; p = p.getParent()) p.setExpanded(true);
+        table.getSelectionModel().select(row);
+        if (table.getRow(row) > 8) table.scrollTo(table.getRow(row) - 3);
+    }
+
+    private static TreeItem<PlanItem> find(TreeItem<PlanItem> from, long id) {
+        if (from.getValue() != null && from.getValue().id() == id) return from;
+        for (TreeItem<PlanItem> c : from.getChildren()) {
+            TreeItem<PlanItem> found = find(c, id);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    private void showDetail(PlanItem item) {
+        if (item == null) {
+            split.getItems().setAll(table);
+            detail.show(null, all);
+            return;
+        }
+        detail.show(item, all);
+        if (split.getItems().size() == 1) {
+            split.getItems().add(detail.root());
+            split.setDividerPositions(0.62);
+        }
+    }
+
+    private void change(PlanItem item, PlanItem changed) {
+        if (!save()) {
+            refresh();
+            return;
+        }
+        Dialogs.attempt("The change was not saved", () -> {
+            var next = window.context().plans().update(changed);
+            next.ifPresent(n -> window.status("Done. The next one is planned for " + DATE.format(n.due())));
+        });
+        detail.reload();
+        refresh();
+    }
+
+    // Table
+
+    private <T> TreeTableColumn<PlanItem, PlanItem> column(String title, double width) {
+        TreeTableColumn<PlanItem, PlanItem> c = new TreeTableColumn<>(title);
+        c.setCellValueFactory(f -> new ReadOnlyObjectWrapper<>(f.getValue().getValue()));
+        c.setPrefWidth(width);
+        c.setMinWidth(width);
+        c.setSortable(false);
+        c.setReorderable(false);
+        return c;
+    }
+
+    private TreeTableColumn<PlanItem, PlanItem> text(String title, double width, java.util.function.Function<PlanItem, String> value) {
+        TreeTableColumn<PlanItem, PlanItem> c = column(title, width);
+        c.setCellFactory(v -> new TreeTableCell<>() {
+            @Override protected void updateItem(PlanItem i, boolean empty) {
+                super.updateItem(i, empty);
+                setText(empty || i == null ? null : value.apply(i));
+            }
+        });
+        return c;
+    }
+
+    private void buildTable() {
+        table.setShowRoot(false);
+        table.setPlaceholder(new Label("Nothing planned here. Type above to add something."));
+        table.setColumnResizePolicy(TreeTableView.CONSTRAINED_RESIZE_POLICY_FLEX_NEXT_COLUMN);
+        TreeTableColumn<PlanItem, PlanItem> name = column("Item", 300);
+        name.setMinWidth(160);
+        name.setCellFactory(v -> new NameCell());
+        TreeTableColumn<PlanItem, PlanItem> progress = column("Progress", 120);
+        progress.setCellFactory(v -> new ProgressCell());
+        TreeTableColumn<PlanItem, PlanItem> type = text("Type", 80, i -> i.type().toString());
+        TreeTableColumn<PlanItem, PlanItem> categoryColumn = text("Category", 130,
+                i -> i.categoryId() == null ? "" : categoryNames.getOrDefault(i.categoryId(), ""));
+        TreeTableColumn<PlanItem, PlanItem> priority = text("Priority", 75, i -> i.priority().toString());
+        // The details beside the table show these three, so the names get their room.
+        split.getItems().addListener((javafx.collections.ListChangeListener<javafx.scene.Node>) c -> {
+            boolean wide = split.getItems().size() == 1;
+            type.setVisible(wide);
+            categoryColumn.setVisible(wide);
+            priority.setVisible(wide);
+        });
+        table.getColumns().setAll(List.of(name, type, categoryColumn,
+                text("Status", 105, i -> i.status().toString()), priority,
+                text("Due", 110, i -> i.due() == null ? "" : DATE.format(i.due())), progress));
+        table.setTreeColumn(name);
+        table.setRowFactory(v -> new TreeTableRow<>() {
+            @Override protected void updateItem(PlanItem i, boolean empty) {
+                super.updateItem(i, empty);
+                getStyleClass().removeAll("overdue", "closed");
+                setContextMenu(null);
+                if (empty || i == null) return;
+                if (i.overdue(LocalDate.now())) getStyleClass().add("overdue");
+                if (!i.status().open()) getStyleClass().add("closed");
+                setContextMenu(menu(i));
+            }
+        });
+        table.getSelectionModel().selectedItemProperty().addListener((o, was, now) -> {
+            if (!refreshing) showDetail(now == null ? null : now.getValue());
+        });
+        table.setOnKeyPressed(e -> {
+            if (e.getCode() == KeyCode.DELETE && selected() != null) detail.delete(selected());
+        });
+    }
+
+    private ContextMenu menu(PlanItem item) {
+        ContextMenu menu = new ContextMenu();
+        LocalDate today = LocalDate.now();
+        menu.getItems().addAll(entry("Add inside…", () -> detail.addInside(item, this::select)), new SeparatorMenuItem(),
+                entry("Due today", () -> change(item, item.rescheduled(today))),
+                entry("Due tomorrow", () -> change(item, item.rescheduled(today.plusDays(1)))),
+                entry("Due in a week", () -> change(item, item.rescheduled(today.plusWeeks(1)))), new SeparatorMenuItem(),
+                entry("Move into…", () -> detail.move(item)), entry("Delete…", () -> detail.delete(item)));
+        return menu;
+    }
+
+    private static MenuItem entry(String text, Runnable action) {
+        MenuItem m = new MenuItem(text);
+        m.setOnAction(e -> action.run());
+        return m;
+    }
+
+    private final class NameCell extends TreeTableCell<PlanItem, PlanItem> {
+        private final CheckBox done = new CheckBox();
+
+        NameCell() {
+            done.setFocusTraversable(false);
+            done.setOnAction(e -> {
+                PlanItem i = getItem();
+                change(i, i.withStatus(done.isSelected() ? Status.COMPLETED : i.percent() > 0 ? Status.IN_PROGRESS : Status.NOT_STARTED));
+            });
+        }
+
+        @Override protected void updateItem(PlanItem i, boolean empty) {
+            super.updateItem(i, empty);
+            setText(empty || i == null ? null : i.title());
+            setGraphic(empty || i == null ? null : done);
+            if (!empty && i != null) done.setSelected(i.status() == Status.COMPLETED);
+        }
+    }
+
+    private final class ProgressCell extends TreeTableCell<PlanItem, PlanItem> {
+        private final ProgressBar bar = new ProgressBar();
+        private final Label figure = new Label();
+        private final HBox box = new HBox(6, bar, figure);
+
+        ProgressCell() {
+            bar.setPrefWidth(55);
+            box.setAlignment(Pos.CENTER_LEFT);
+        }
+
+        @Override protected void updateItem(PlanItem i, boolean empty) {
+            super.updateItem(i, empty);
+            setGraphic(empty || i == null ? null : box);
+            if (empty || i == null) return;
+            int percent = all.progress(i);
+            bar.setProgress(percent / 100.0);
+            figure.setText(percent + "%");
+        }
+    }
+}

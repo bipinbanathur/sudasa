@@ -2,7 +2,10 @@ package sudasa.app;
 
 import atlantafx.base.theme.PrimerDark;
 import atlantafx.base.theme.PrimerLight;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 import javafx.application.Application;
@@ -30,8 +33,8 @@ import javafx.scene.layout.VBox;
 import sudasa.core.AppContext;
 import sudasa.core.MarkdownRenderer;
 import sudasa.core.Node;
+import sudasa.core.PlanItem;
 import sudasa.core.Settings.Theme;
-import sudasa.core.Workspace.SearchHit;
 
 /** The main window: activities on the left, tabs on the right. */
 final class MainWindow {
@@ -44,6 +47,8 @@ final class MainWindow {
     private final HomePage home;
     private final Label status = new Label("Ready");
     private final Label path = new Label();
+    private final Set<Thread> working = ConcurrentHashMap.newKeySet();
+    private final KnowledgeUpdates knowledge = new KnowledgeUpdates(this);
     private final TextField search = new TextField();
 
     MainWindow(AppContext context, Consumer<String> browser) {
@@ -64,14 +69,20 @@ final class MainWindow {
 
         tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.ALL_TABS);
         tabs.setTabDragPolicy(TabPane.TabDragPolicy.REORDER);
-        tabs.getSelectionModel().selectedItemProperty().addListener((o, was, now) -> tabChanged(now));
+        tabs.getSelectionModel().selectedItemProperty().addListener((o, was, now) -> {
+            if (page(was) != null) page(was).save();
+            tabChanged(now);
+        });
         SplitPane split = new SplitPane(tree.view(), tabs);
         split.setDividerPositions(0.22);
         SplitPane.setResizableWithParent(tree.view(), false);
 
         Region gap = new Region();
         HBox.setHgrow(gap, Priority.ALWAYS);
-        HBox footer = new HBox(12, status, gap, path);
+        Label reading = new Label();
+        reading.textProperty().bind(knowledge.status());
+        reading.visibleProperty().bind(knowledge.running());
+        HBox footer = new HBox(12, status, gap, reading, path);
         footer.getStyleClass().add("status-bar");
         footer.setPadding(new Insets(5, 12, 5, 12));
         root.setTop(bar);
@@ -79,12 +90,42 @@ final class MainWindow {
         root.setBottom(footer);
         tree.refresh();
         openHome();
+        knowledge.start();
     }
 
     BorderPane root() { return root; }
     AppContext context() { return context; }
     NavigationTree tree() { return tree; }
     TabPane tabs() { return tabs; }
+    KnowledgeUpdates knowledge() { return knowledge; }
+
+    /** Runs long work away from the window. Work that is still going is stopped before the data is closed or replaced. */
+    Thread start(String name, Task<?> task) {
+        Thread thread = Thread.ofPlatform().daemon().name(name).unstarted(() -> {
+            try {
+                task.run();
+            } finally {
+                working.remove(Thread.currentThread());
+            }
+        });
+        working.add(thread);
+        thread.start();
+        return thread;
+    }
+
+    void stopWork() {
+        List<Thread> threads = List.copyOf(working);
+        threads.forEach(Thread::interrupt);
+        for (Thread t : threads) {
+            try {
+                t.join(5000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
     void status(String message) { status.setText(message); }
     String status() { return status.getText(); }
 
@@ -125,6 +166,7 @@ final class MainWindow {
             Application.setUserAgentStylesheet(dark ? new PrimerDark().getUserAgentStylesheet() : new PrimerLight().getUserAgentStylesheet());
             root.setStyle("-fx-font-size: " + size + "px;");
             editors().forEach(e -> e.style(dark, size));
+            pages().forEach(p -> p.style(dark, size));
         });
     }
 
@@ -144,6 +186,7 @@ final class MainWindow {
     }
 
     private boolean canClose(Tab tab) {
+        if (page(tab) != null) return page(tab).save();
         MarkdownEditor editor = editor(tab);
         return editor == null || editor.save() || Dialogs.confirm("This document could not be saved",
                 "If you close it now, your latest changes are lost.", "Close anyway");
@@ -162,7 +205,9 @@ final class MainWindow {
         path.setText("");
         if (tab == null) return;
         if ("home".equals(tab.getUserData())) home.refresh();
-        if (tab.getUserData() instanceof Long id) {
+        if (page(tab) != null) page(tab).refresh();
+        Long id = item(tab);
+        if (id != null) {
             Dialogs.attempt("The location could not be shown", () -> {
                 var node = context.workspace().find(id);
                 if (node.isPresent()) path.setText(context.workspace().location(node.get()));
@@ -186,6 +231,67 @@ final class MainWindow {
         page.root().getProperties().put(SettingsPage.class, page);
         addTab("settings", "Settings", page.root());
         return page;
+    }
+
+    /** Opens what the tree item stands for: a document or a built-in page. Plain folders open nothing. */
+    void open(Node node) {
+        if (node.isDocument()) openDocument(node);
+        else if (node.view() == null) return;
+        else if (node.view().equals("studies.topic")) openStudy(node);
+        else if (node.view().startsWith("studies.")) openStudyList(node.view());
+        else openPlans(node.view());
+    }
+
+    PlansPage openPlans(String view) {
+        Tab tab = findTab(view);
+        if (tab != null) {
+            tabs.getSelectionModel().select(tab);
+            return (PlansPage) page(tab);
+        }
+        PlansPage page = new PlansPage(this, view);
+        page.root().getProperties().put(Page.class, page);
+        addTab(view, page.title(), page.root());
+        return page;
+    }
+
+    private record StudyKey(long topic) { }
+
+    StudyPage openStudy(Node topic) {
+        StudyKey key = new StudyKey(topic.id());
+        Tab tab = findTab(key);
+        if (tab != null) {
+            tabs.getSelectionModel().select(tab);
+            return (StudyPage) page(tab);
+        }
+        StudyPage page = new StudyPage(this, topic);
+        page.root().getProperties().put(Page.class, page);
+        Dialogs.attempt("The appearance could not be applied",
+                () -> page.style(context.settings().theme() == Theme.DARK, context.settings().fontSize()));
+        addTab(key, topic.title(), page.root());
+        return page;
+    }
+
+    private void openStudyList(String view) {
+        Tab tab = findTab(view);
+        if (tab != null) {
+            tabs.getSelectionModel().select(tab);
+            return;
+        }
+        StudyListPage page = new StudyListPage(this, view);
+        page.root().getProperties().put(Page.class, page);
+        addTab(view, page.title(), page.root());
+    }
+
+    /** Opens one of the user's own files in the program Windows uses for it. */
+    void openFile(java.nio.file.Path file) { browser.accept(file.toUri().toString()); }
+
+    private Stream<Page> pages() { return tabs.getTabs().stream().map(MainWindow::page).filter(java.util.Objects::nonNull); }
+
+    void openPlan(PlanItem item) { openPlans(PlansPage.ALL).reveal(item.id()); }
+
+    private static Page page(Tab tab) {
+        return tab != null && tab.getContent() != null
+                && tab.getContent().getProperties().get(Page.class) instanceof Page p ? p : null;
     }
 
     void openDocument(Node node) {
@@ -244,13 +350,19 @@ final class MainWindow {
 
     void show(Node node) {
         tree.refresh(node.id());
-        if (node.isDocument()) openDocument(node);
+        open(node);
+    }
+
+    /** The tree item a tab shows, or null. */
+    private static Long item(Tab tab) {
+        return tab.getUserData() instanceof Long id ? id : tab.getUserData() instanceof StudyKey key ? Long.valueOf(key.topic()) : null;
     }
 
     void titlesChanged() {
         Dialogs.attempt("The tab titles could not be updated", () -> {
             for (Tab tab : tabs.getTabs()) {
-                if (tab.getUserData() instanceof Long id) context.workspace().find(id).ifPresent(n -> tab.setText(n.title()));
+                Long id = item(tab);
+                if (id != null) context.workspace().find(id).ifPresent(n -> tab.setText(n.title()));
             }
             tabChanged(tabs.getSelectionModel().getSelectedItem());
         });
@@ -260,7 +372,8 @@ final class MainWindow {
     void closeMissing() {
         Dialogs.attempt("The tabs could not be updated", () -> {
             for (Tab tab : List.copyOf(tabs.getTabs())) {
-                if (tab.getUserData() instanceof Long id && context.workspace().find(id).isEmpty()) tabs.getTabs().remove(tab);
+                Long id = item(tab);
+                if (id != null && context.workspace().find(id).isEmpty()) tabs.getTabs().remove(tab);
             }
         });
     }
@@ -268,6 +381,7 @@ final class MainWindow {
     boolean saveAll() {
         boolean ok = true;
         for (MarkdownEditor editor : editors().toList()) ok &= editor.save();
+        for (Page page : pages().toList()) ok &= page.save();
         return ok;
     }
 
@@ -282,33 +396,56 @@ final class MainWindow {
         tree.refresh();
         openHome();
         applyAppearance();
+        knowledge.start();
     }
 
     void runSearch(String text) {
         if (text.isBlank()) return;
         saveAll();
-        Task<List<SearchHit>> task = new Task<>() {
-            @Override protected List<SearchHit> call() throws Exception { return context.workspace().search(text, 200); }
+        Task<List<Hit>> task = new Task<>() {
+            @Override protected List<Hit> call() throws Exception {
+                List<Hit> hits = new ArrayList<>();
+                context.plans().search(text, 100).forEach(h -> hits.add(new Hit(h.item().title(),
+                        "Plans · " + h.item().type() + " · " + h.item().status(), h.excerpt(), () -> openPlan(h.item()))));
+                context.workspace().search(text, 200).forEach(h -> hits.add(new Hit(h.node().title(), h.location(), h.excerpt(), () -> show(h.node()))));
+                context.studies().search(text, 50).forEach(e -> {
+                    Node topic;
+                    try {
+                        topic = context.workspace().find(e.topicId()).orElse(null);
+                    } catch (java.sql.SQLException x) {
+                        throw new IllegalStateException(x);
+                    }
+                    if (topic != null) hits.add(new Hit(e.question().lines().findFirst().orElse(""), (e.open() ? "Open question · " : "Answer · ") + topic.title(), "", () -> {
+                        tree.refresh(topic.id());
+                        openStudy(topic).show(e);
+                    }));
+                });
+                context.knowledge().search(text, null, 30).forEach(p -> hits.add(new Hit(p.source(), "Your study folders",
+                        p.text().substring(0, Math.min(160, p.text().length())).replaceAll("\\s+", " "), () -> openFile(p.file()))));
+                return hits;
+            }
         };
         task.setOnSucceeded(e -> showResults(text, task.getValue()));
         task.setOnFailed(e -> Dialogs.error("The search did not finish", task.getException()));
         status("Searching…");
-        Thread.ofPlatform().daemon().name("search").start(task);
+        start("search", task);
     }
 
-    private void showResults(String text, List<SearchHit> hits) {
-        ListView<SearchHit> list = new ListView<>();
+    private record Hit(String title, String location, String excerpt, Runnable open) { }
+
+    private void showResults(String text, List<Hit> hits) {
+        ListView<Hit> list = new ListView<>();
         list.getItems().setAll(hits);
         list.setPlaceholder(new Label("Nothing found for “" + text + "”"));
         list.setCellFactory(v -> new ListCell<>() {
-            @Override protected void updateItem(SearchHit hit, boolean empty) {
+            @Override protected void updateItem(Hit hit, boolean empty) {
                 super.updateItem(hit, empty);
                 setText(null);
                 if (empty || hit == null) {
                     setGraphic(null);
                     return;
                 }
-                Label title = new Label(hit.node().title());
+                Label title = new Label(hit.title());
                 title.getStyleClass().add("text-bold");
                 VBox box = new VBox(2, title);
                 String detail = hit.location() + (hit.excerpt().isEmpty() ? "" : (hit.location().isEmpty() ? "" : "  ·  ") + hit.excerpt());
@@ -321,8 +458,8 @@ final class MainWindow {
             }
         });
         Runnable open = () -> {
-            SearchHit hit = list.getSelectionModel().getSelectedItem();
-            if (hit != null) show(hit.node());
+            Hit hit = list.getSelectionModel().getSelectedItem();
+            if (hit != null) hit.open().run();
         };
         list.setOnMouseClicked(e -> open.run());
         list.setOnKeyPressed(e -> { if (e.getCode() == KeyCode.ENTER) open.run(); });

@@ -23,11 +23,14 @@ public record AppPaths(Path home) {
     public Path documents() { return home.resolve("documents"); }
     public Path instructions() { return home.resolve("instructions"); }
     public Path backups() { return home.resolve("backups"); }
+    /** What was read from the knowledge base. It can always be rebuilt, so it isn't backed up. */
+    public Path index() { return home.resolve("index"); }
+    public Path secrets() { return home.resolve("secrets"); }
     public Path logs() { return home.resolve("logs"); }
     public Path lockFile() { return home.resolve("sudasa.lock"); }
 
     public void create() throws IOException {
-        for (Path dir : new Path[] {documents(), instructions(), backups(), logs()}) {
+        for (Path dir : new Path[] {documents(), instructions(), backups(), logs(), index(), secrets()}) {
             Files.createDirectories(dir);
         }
     }

@@ -50,6 +50,12 @@ public final class InstructionFiles {
         return entries;
     }
 
+    /** Where the skill for a subject is, or would be. */
+    public Path skill(String subject) { return root.resolve("skills").resolve(DocumentStore.slug(subject)).resolve("SKILL.md"); }
+
+    /** The general rules: CLAUDE.md for Claude, AGENTS.md for other models. */
+    public Path general(boolean claude) { return root.resolve(claude ? "CLAUDE.md" : "AGENTS.md"); }
+
     public Entry addSkill(String subject) throws IOException {
         if (subject.isBlank()) throw new IllegalArgumentException("Please enter a subject.");
         String slug = DocumentStore.slug(subject);

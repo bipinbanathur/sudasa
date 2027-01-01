@@ -2,13 +2,16 @@ package sudasa.app;
 
 import java.io.File;
 import java.nio.file.Path;
+import java.util.Locale;
 import javafx.concurrent.Task;
 import javafx.geometry.Insets;
 import javafx.scene.control.Button;
 import javafx.scene.control.ChoiceBox;
+import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.ListView;
+import javafx.scene.control.PasswordField;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Spinner;
 import javafx.scene.control.Tab;
@@ -23,7 +26,13 @@ import javafx.stage.FileChooser;
 import javafx.util.StringConverter;
 import sudasa.core.InstructionFiles;
 import sudasa.core.Node;
+import sudasa.core.PlanItem;
+import sudasa.core.PlanService;
 import sudasa.core.Settings;
+import sudasa.core.Settings.AiChoice;
+import sudasa.core.ai.AiService;
+import sudasa.core.ai.Prices;
+import sudasa.core.ai.Secrets;
 
 final class SettingsPage {
 
@@ -34,11 +43,15 @@ final class SettingsPage {
         this.window = window;
         root.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
         Dialogs.attempt("The settings could not be loaded", () -> root.getTabs().addAll(
-                page("General", general()), page("Knowledge base", knowledge()), page("Instructions", instructions()),
-                page("Output folders", outputs()), page("Backup", backup()), page("Deleted items", deleted())));
+                page("General", general()), page("Knowledge base", knowledge()), page("AI", ai()), page("Instructions", instructions()),
+                page("Plan categories", categories()), page("Output folders", outputs()), page("Backup", backup()), page("Deleted items", deleted())));
     }
 
     TabPane root() { return root; }
+
+    void select(String title) {
+        root.getTabs().stream().filter(t -> t.getText().equals(title)).findFirst().ifPresent(root.getSelectionModel()::select);
+    }
 
     private Settings settings() { return window.context().settings(); }
 
@@ -59,6 +72,7 @@ final class SettingsPage {
 
     private static Button button(String text, Runnable action) {
         Button b = new Button(text);
+        b.setMinWidth(javafx.scene.layout.Region.USE_PREF_SIZE);
         b.setOnAction(e -> action.run());
         return b;
     }
@@ -128,18 +142,137 @@ final class SettingsPage {
             if (chosen != null) Dialogs.attempt("The folder was not removed", () -> {
                 settings().removeKnowledgeFolder(chosen.path());
                 list.getItems().setAll(settings().knowledgeFolders());
+                window.knowledge().start();
             });
         });
         remove.disableProperty().bind(list.getSelectionModel().selectedItemProperty().isNull());
+        Button update = button("Look for changes now", () -> window.knowledge().start());
+        update.disableProperty().bind(window.knowledge().running());
+        Label status = new Label();
+        status.setWrapText(true);
+        status.textProperty().bind(window.knowledge().status());
+        VBox problems = new VBox(4);
+        showProblems(problems);
+        window.knowledge().running().addListener((o, a, is) -> { if (!is) showProblems(problems); });
         return new VBox(12, note("Folders that hold your study material. SuDasa reads them where they are and never changes them. "
-                + "Searching and teaching from these folders comes with the Studies step; for now SuDasa remembers your choices."),
-                list, new HBox(8, add, remove));
+                + "It can search PDF, Word, PowerPoint, web page and text files. New and changed files are picked up each time SuDasa starts."),
+                list, new HBox(8, add, remove, update), status, problems);
+    }
+
+    private void showProblems(VBox into) {
+        Dialogs.attempt("The list of unreadable documents could not be loaded", () -> {
+            var list = window.context().knowledge().problems();
+            into.getChildren().clear();
+            if (list.isEmpty()) return;
+            into.getChildren().add(new Label(list.size() == 1 ? "1 document could not be read" : list.size() + " documents could not be read"));
+            for (var p : list.subList(0, Math.min(list.size(), 50))) into.getChildren().add(note(p.file().getFileName() + ": " + p.reason()));
+            if (list.size() > 50) into.getChildren().add(note("and " + (list.size() - 50) + " more"));
+        });
+    }
+
+    private VBox ai() throws Exception {
+        VBox details = new VBox(16);
+        ChoiceBox<AiChoice> who = choice(AiChoice.values(), settings().aiChoice(), AiChoice::toString, c -> {
+            if (Dialogs.attempt("The setting was not saved", () -> settings().aiChoice(c))) aiDetails(c, details);
+        });
+        aiDetails(settings().aiChoice(), details);
+        HBox row = new HBox(16, new Label("Who answers in Studies"), who);
+        row.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
+        return new VBox(16, note("The teacher in Studies can use Claude, OpenAI or a model on this computer. Nothing is sent until you press Ask, "
+                + "and only your question, the passages you ticked and your instructions go along. Searching your documents never uses AI."), row, details);
+    }
+
+    private void aiDetails(AiChoice choice, VBox into) {
+        into.getChildren().clear();
+        if (choice == AiChoice.OFF) return;
+        Dialogs.attempt("The AI settings could not be loaded", () -> {
+            GridPane grid = new GridPane(12, 12);
+            ComboBox<String> model = new ComboBox<>();
+            model.setEditable(true);
+            model.setPrefWidth(260);
+            if (choice != AiChoice.LOCAL) model.getItems().setAll(Prices.models(choice == AiChoice.CLAUDE));
+            model.setValue(settings().aiModel(choice));
+            model.setPromptText("Such as llama3.3");
+            whenLeft(model.getEditor(), () -> settings().aiModel(choice), v -> settings().aiModel(choice, v));
+            model.valueProperty().addListener((o, a, b) -> { if (b != null && model.getItems().contains(b)) savedModel(choice, b); });
+            grid.addRow(0, new Label("Model"), model);
+            into.getChildren().add(grid);
+            if (choice == AiChoice.LOCAL) {
+                TextField address = new TextField(settings().localAddress());
+                address.setPrefColumnCount(30);
+                whenLeft(address, settings()::localAddress, settings()::localAddress);
+                grid.addRow(1, new Label("Address"), address);
+                into.getChildren().add(note("For programs such as Ollama or LM Studio. Start the program first. If the address is another computer, your question goes there."));
+                return;
+            }
+            Secrets secrets = window.context().ai().secrets();
+            String name = AiService.secretName(choice);
+            PasswordField key = new PasswordField();
+            key.setPrefColumnCount(24);
+            Label state = note("");
+            Runnable show = () -> {
+                key.clear();
+                key.setPromptText(secrets.has(name) ? "A key is saved" : "Paste your key");
+                state.setText(secrets.has(name) ? "" : "You don't have a key here yet. Create one at "
+                        + (choice == AiChoice.CLAUDE ? "platform.claude.com" : "platform.openai.com") + ". It is billed separately from a chat subscription.");
+            };
+            show.run();
+            Button save = button("Save key", () -> {
+                if (Dialogs.attempt("The key was not saved", () -> secrets.save(name, key.getText()))) {
+                    show.run();
+                    window.status("Key saved");
+                }
+            });
+            Button remove = button("Remove key", () -> {
+                if (Dialogs.attempt("The key was not removed", () -> secrets.delete(name))) show.run();
+            });
+            grid.addRow(1, new Label("Key"), key, save, remove);
+            TextField limit = new TextField(String.format(Locale.ROOT, "%.2f", settings().monthlyLimit()));
+            limit.setPrefColumnCount(6);
+            whenLeft(limit, () -> String.format(Locale.ROOT, "%.2f", settings().monthlyLimit()), v -> {
+                double dollars;
+                try {
+                    dollars = Double.parseDouble(v.strip());
+                } catch (NumberFormatException e) {
+                    throw new IllegalArgumentException("Please enter an amount in US dollars, such as 5.");
+                }
+                settings().monthlyLimit(dollars);
+            });
+            grid.addRow(2, new Label("Monthly limit in $"), limit);
+            AiService.Usage used = window.context().ai().thisMonth();
+            into.getChildren().addAll(state, new Label(String.format(Locale.ENGLISH, "This month: %d %s, about $%.2f", used.questions(),
+                    used.questions() == 1 ? "question" : "questions", used.cost()) + (used.unknownPrices() ? ", not counting models whose price SuDasa doesn't know" : "")),
+                    note("SuDasa works out the cost itself from the public prices and sends nothing more once the limit is reached. Claude and OpenAI keep what you send for a while under their own rules. Windows encrypts your key for your user account, and backups leave it out."));
+        });
+    }
+
+    private void savedModel(AiChoice choice, String model) {
+        if (Dialogs.attempt("The model was not saved", () -> settings().aiModel(choice, model))) window.status("Saved");
+    }
+
+    private interface Source { String get() throws Exception; }
+    private interface Target { void set(String value) throws Exception; }
+
+    /** Saves a field when the user presses Enter or leaves it, and puts the stored value back if the new one is refused. */
+    private void whenLeft(TextField field, Source stored, Target target) {
+        Runnable save = () -> Dialogs.attempt("The setting was not saved", () -> {
+            if (field.getText() == null || field.getText().equals(stored.get())) return;
+            try {
+                target.set(field.getText());
+                window.status("Saved");
+            } finally {
+                field.setText(stored.get());
+            }
+        });
+        field.addEventHandler(javafx.event.ActionEvent.ACTION, e -> save.run());
+        field.focusedProperty().addListener((o, was, is) -> { if (!is) save.run(); });
     }
 
     void addKnowledgeFolder(ListView<Settings.KnowledgeFolder> list, String folder) {
         Dialogs.attempt("The folder was not added", () -> {
             settings().addKnowledgeFolder(folder);
             list.getItems().setAll(settings().knowledgeFolders());
+            window.knowledge().start();
         });
     }
 
@@ -157,7 +290,7 @@ final class SettingsPage {
                     window.openInstruction(entry);
                 })));
         return new VBox(12, note("CLAUDE.md and AGENTS.md hold general rules for the AI. Each skill says how to teach one subject, "
-                + "for example more case law and Acts for law. SuDasa does not call any AI yet; these files are used once the Studies step adds it."),
+                + "for example more case law and Acts for law. They go along when you ask the teacher in Studies: general rules first, then the subject, then the topic."),
                 list, new HBox(8, edit, add));
     }
 
@@ -208,6 +341,7 @@ final class SettingsPage {
                     "This replaces everything in SuDasa. Your current data is backed up first.", "Restore")) {
                 Dialogs.attempt("The backup was not restored", () -> {
                     if (!window.saveAll()) throw new java.io.IOException("An open document could not be saved, so nothing was changed.");
+                    window.stopWork();
                     Path safety = window.context().restore(file.toPath());
                     window.reloadEverything();
                     Dialogs.info("Backup restored", "Your earlier data is kept in " + safety);
@@ -263,7 +397,70 @@ final class SettingsPage {
             reload(list);
         }));
         restore.disableProperty().bind(list.getSelectionModel().selectedItemProperty().isNull());
-        return new VBox(12, note("Deleted activities and documents stay here until you restore them."), list, restore);
+        list.setPrefHeight(200);
+        ListView<PlanItem> plans = new ListView<>();
+        plans.setPrefHeight(200);
+        plans.setPlaceholder(new Label("No deleted plans"));
+        plans.setCellFactory(v -> new ListCell<>() {
+            @Override protected void updateItem(PlanItem i, boolean empty) {
+                super.updateItem(i, empty);
+                setText(empty || i == null ? null : i.type() + ": " + i.title());
+            }
+        });
+        Runnable reloadPlans = () -> Dialogs.attempt("The deleted plans could not be loaded",
+                () -> plans.getItems().setAll(window.context().plans().deleted()));
+        reloadPlans.run();
+        root.getSelectionModel().selectedItemProperty().addListener((o, a, b) -> reloadPlans.run());
+        root.sceneProperty().addListener((o, a, b) -> { if (b != null) reloadPlans.run(); });
+        Button restorePlan = button("Restore", () -> Dialogs.attempt("The plan was not restored", () -> {
+            window.context().plans().restore(plans.getSelectionModel().getSelectedItem());
+            reloadPlans.run();
+        }));
+        restorePlan.disableProperty().bind(plans.getSelectionModel().selectedItemProperty().isNull());
+        return new VBox(12, note("Deleted activities, documents and plans stay here until you restore them."),
+                list, restore, new Label("Plans"), plans, restorePlan);
+    }
+
+    private VBox categories() throws Exception {
+        ListView<PlanService.Category> list = new ListView<>();
+        list.setPrefHeight(260);
+        list.setPlaceholder(new Label("No categories"));
+        Dialogs.Action reload = () -> list.getItems().setAll(window.context().plans().categories());
+        reload.run();
+        Button add = button("Add category…", () -> Dialogs.ask("Name of the new category", "").ifPresent(name ->
+                Dialogs.attempt("The category was not added", () -> {
+                    window.context().plans().addCategory(null, name);
+                    reload.run();
+                })));
+        Button inside = button("Add sub-category…", () -> {
+            var parent = list.getSelectionModel().getSelectedItem();
+            Dialogs.ask("New sub-category in " + parent.path().split(" › ")[0], "").ifPresent(name ->
+                    Dialogs.attempt("The sub-category was not added", () -> {
+                        window.context().plans().addCategory(parent, name);
+                        reload.run();
+                    }));
+        });
+        Button rename = button("Rename…", () -> {
+            var chosen = list.getSelectionModel().getSelectedItem();
+            Dialogs.ask("Rename " + chosen.path(), chosen.name()).ifPresent(name ->
+                    Dialogs.attempt("The category was not renamed", () -> {
+                        window.context().plans().renameCategory(chosen, name);
+                        reload.run();
+                    }));
+        });
+        Button delete = button("Delete…", () -> {
+            var chosen = list.getSelectionModel().getSelectedItem();
+            if (Dialogs.confirm("Delete " + chosen.path() + "?", chosen.parentId() == null
+                    ? "Its sub-categories go too. The plans in it are kept, without a category. This can't be undone."
+                    : "The plans in it move to the category above. This can't be undone.", "Delete")) {
+                Dialogs.attempt("The category was not deleted", () -> {
+                    window.context().plans().deleteCategory(chosen);
+                    reload.run();
+                });
+            }
+        });
+        for (Button b : new Button[] {inside, rename, delete}) b.disableProperty().bind(list.getSelectionModel().selectedItemProperty().isNull());
+        return new VBox(12, note("Categories and sub-categories for your plans."), list, new HBox(8, add, inside, rename, delete));
     }
 
     private void reload(ListView<Node> list) {

@@ -17,6 +17,7 @@ public final class Main extends Application {
 
     private static final Logger LOG = Logger.getLogger(Main.class.getName());
     private AppContext context;
+    private MainWindow window;
 
     public static void main(String[] args) { launch(args); }
 
@@ -25,7 +26,7 @@ public final class Main extends Application {
         try {
             startLogging(paths);
             context = new AppContext(paths);
-            MainWindow window = new MainWindow(context, getHostServices()::showDocument);
+            window = new MainWindow(context, getHostServices()::showDocument);
             Scene scene = new Scene(window.root(), 1240, 780);
             window.attach(scene);
             stage.setScene(scene);
@@ -42,7 +43,10 @@ public final class Main extends Application {
         }
     }
 
-    @Override public void stop() throws Exception { if (context != null) context.close(); }
+    @Override public void stop() throws Exception { 
+        if (window != null) window.stopWork();
+        if (context != null) context.close();
+    }
 
     private static void startLogging(AppPaths paths) throws IOException {
         Files.createDirectories(paths.logs());

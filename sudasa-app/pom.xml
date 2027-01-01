@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0">
   <modelVersion>4.0.0</modelVersion>
-  <parent><groupId>sudasa</groupId><artifactId>sudasa</artifactId><version>0.1.0</version></parent>
+  <parent><groupId>sudasa</groupId><artifactId>sudasa</artifactId><version>0.3.0</version></parent>
   <artifactId>sudasa-app</artifactId>
   <dependencies>
     <dependency><groupId>sudasa</groupId><artifactId>sudasa-core</artifactId><version>${project.version}</version></dependency>
@@ -12,17 +12,28 @@
   </dependencies>
   <build>
     <plugins>
-      <!-- Everything the packaged app needs, for jpackage. -->
+      <!-- Everything the packaged app needs, for jpackage: JavaFX becomes part of the app's own Java runtime, the rest are ordinary jars. -->
       <plugin>
         <artifactId>maven-dependency-plugin</artifactId>
         <executions>
           <execution>
-            <id>modules</id>
+            <id>javafx</id>
             <phase>package</phase>
             <goals><goal>copy-dependencies</goal></goals>
             <configuration>
               <includeScope>runtime</includeScope>
-              <outputDirectory>${project.build.directory}/modules</outputDirectory>
+              <includeGroupIds>org.openjfx</includeGroupIds>
+              <outputDirectory>${project.build.directory}/javafx</outputDirectory>
+            </configuration>
+          </execution>
+          <execution>
+            <id>jars</id>
+            <phase>package</phase>
+            <goals><goal>copy-dependencies</goal></goals>
+            <configuration>
+              <includeScope>runtime</includeScope>
+              <excludeGroupIds>org.openjfx</excludeGroupIds>
+              <outputDirectory>${project.build.directory}/jars</outputDirectory>
             </configuration>
           </execution>
         </executions>

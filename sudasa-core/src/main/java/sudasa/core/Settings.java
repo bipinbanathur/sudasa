@@ -17,6 +17,14 @@ public final class Settings {
         Platform(String label) { this.label = label; }
         public String label() { return label; }
     }
+    public enum AiChoice {
+        OFF("Off", ""), CLAUDE("Claude", "claude-opus-5-6"), OPENAI("OpenAI", "gpt-6.2-sol"), LOCAL("A model on this computer", "");
+        private final String label;
+        private final String usualModel;
+        AiChoice(String label, String usualModel) { this.label = label; this.usualModel = usualModel; }
+        public String usualModel() { return usualModel; }
+        @Override public String toString() { return label; }
+    }
     public record KnowledgeFolder(String path, String label) { }
 
     public static final int MIN_FONT = 11;
@@ -68,6 +76,35 @@ public final class Settings {
 
     public void outputFolder(Platform platform, String path) throws SQLException {
         put("output." + platform.name(), path.isBlank() ? "" : directory(path).toString());
+    }
+
+    public AiChoice aiChoice() throws SQLException { return AiChoice.valueOf(get("ai.choice", AiChoice.OFF.name())); }
+    public void aiChoice(AiChoice value) throws SQLException { put("ai.choice", value.name()); }
+
+    public String aiModel(AiChoice choice) throws SQLException { return get("ai.model." + choice.name(), choice.usualModel()); }
+    public void aiModel(AiChoice choice, String model) throws SQLException {
+        if (!model.strip().matches("[\\w.:/@-]{1,100}")) throw new IllegalArgumentException("Please enter the model's exact name, without spaces.");
+        put("ai.model." + choice.name(), model.strip());
+    }
+
+    /** Address of a program on this computer that offers models the way OpenAI does, such as Ollama. */
+    public String localAddress() throws SQLException { return get("ai.local.address", "http://localhost:11434/v1"); }
+    public void localAddress(String text) throws SQLException {
+        String address = text.strip().replaceAll("/+$", "");
+        try {
+            java.net.URI uri = java.net.URI.create(address);
+            if (uri.getHost() == null || !String.valueOf(uri.getScheme()).matches("https?")) throw new IllegalArgumentException();
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Please enter an address like http://localhost:11434/v1.");
+        }
+        put("ai.local.address", address);
+    }
+
+    /** Most US dollars to spend on AI in a calendar month. */
+    public double monthlyLimit() throws SQLException { return Double.parseDouble(get("ai.limit", "5.0")); }
+    public void monthlyLimit(double dollars) throws SQLException {
+        if (!(dollars >= 0 && dollars <= 1000)) throw new IllegalArgumentException("The monthly limit must be between 0 and 1000 dollars.");
+        put("ai.limit", Double.toString(dollars));
     }
 
     private static Path directory(String text) {
