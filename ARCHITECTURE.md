@@ -13,6 +13,7 @@ Decisions:
 - **What a plan view shows** is decided only in `PlanService.Snapshot.inPeriod`.
 - **Schema changes** are appended to `Database.MIGRATIONS`. Released entries never change.
 - **The preview is closed off**: raw HTML is shown as text, and the page can't run scripts or load from the internet.
+- **JavaFX stays level with the newest Java.** Java 26 dropped `jdk.jsobject`, which JavaFX 21 took from the JDK; newer JavaFX brings its own.
 - **The app runs from ordinary jars** on a runtime made with jlink that includes JavaFX. Most libraries here are not Java modules, so a JDK module that one of them needs has to be named in `packaging/package.ps1`.
 - **The study index is separate** (`index/knowledge.db`), is left out of backups and can be rebuilt at any time from the user's folders, which are only read.
 - **`AiService` is the only way to a model.** It is off at first, sends nothing until the user asks, keeps the monthly limit and records use. `StudyService.request` builds exactly what is sent, and passages from documents are marked as material, not instructions.

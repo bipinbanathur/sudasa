@@ -17,7 +17,7 @@ Next: News and Social Media Posts.
 
 ## Run it
 
-You need JDK 21 and Maven.
+You need JDK 25 or later and Maven. GitHub builds with JDK 27.
 
 - Build `SuDasa.exe`: `powershell -File packaging\package.ps1`, then open `dist\SuDasa\SuDasa.exe`. Every push also builds it on GitHub, under Actions.
 - Run the tests: `mvn test`. To include the window tests, which open windows on the screen: `mvn test -Dsudasa.ui.tests=true`
