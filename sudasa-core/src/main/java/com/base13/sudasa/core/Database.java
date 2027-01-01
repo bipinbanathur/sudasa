@@ -187,7 +187,25 @@ public final class Database implements AutoCloseable {
                         node_id INTEGER NOT NULL REFERENCES node(id),
                         at INTEGER NOT NULL,
                         text TEXT NOT NULL
-                    )"""));
+                    )"""),
+            List.of("UPDATE node SET title = 'Yearly' WHERE view = 'plans.year' AND title = 'Annual'",
+                    """
+                    UPDATE node SET position = position + 4 WHERE module = 'plans' AND parent_id IN (SELECT id FROM node WHERE view = 'plans.all')""",
+                    """
+                    UPDATE node SET position = CASE view WHEN 'plans.day' THEN 0 WHEN 'plans.week' THEN 1 WHEN 'plans.month' THEN 2 ELSE 3 END
+                    WHERE view IN ('plans.day', 'plans.week', 'plans.month', 'plans.year')""",
+                    "UPDATE node SET title = 'Domains' WHERE view = 'studies.subjects' AND title = 'Subjects'",
+                    "ALTER TABLE study_topic ADD COLUMN level TEXT",
+                    "CREATE TABLE study_folder (node_id INTEGER NOT NULL REFERENCES node(id), path TEXT NOT NULL, PRIMARY KEY (node_id, path))",
+                    "INSERT INTO study_folder(node_id, path) SELECT node_id, folder FROM study_topic WHERE folder <> ''",
+                    "ALTER TABLE news_topic ADD COLUMN place INTEGER NOT NULL DEFAULT 0",
+                    """
+                    UPDATE news_topic SET words = (SELECT title FROM node WHERE id = node_id)
+                    WHERE words = '' AND node_id IN (SELECT id FROM node WHERE title <> 'World')""",
+                    "UPDATE news_topic SET place = 1 WHERE node_id IN (SELECT id FROM node WHERE title IN ('India', 'World'))",
+                    "ALTER TABLE news_article ADD COLUMN full_text TEXT NOT NULL DEFAULT ''",
+                    // Why the whole text is missing or not complete; null until it has been asked for.
+                    "ALTER TABLE news_article ADD COLUMN full_note TEXT"));
 
     public static final int SCHEMA_VERSION = MIGRATIONS.size();
 

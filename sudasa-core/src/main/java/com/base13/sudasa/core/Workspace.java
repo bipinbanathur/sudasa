@@ -236,7 +236,7 @@ public final class Workspace {
                 parent, module, kind.name(), title, file, nextPosition(parent), now, now);
     }
 
-    /** Folders inside Subjects, at any depth, are study topics. Folders directly inside News are news topics. */
+    /** Folders inside Domains, at any depth, are study topics. Folders directly inside News are news topics. */
     private static String viewInside(Node parent) {
         boolean study = "studies.subjects".equals(parent.view()) || parent.kind() == Node.Kind.FOLDER && "studies.topic".equals(parent.view());
         return study ? "studies.topic" : "news.all".equals(parent.view()) ? "news.topic" : null;

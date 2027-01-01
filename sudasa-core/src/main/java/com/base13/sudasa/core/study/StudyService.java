@@ -27,6 +27,20 @@ public final class StudyService {
         public boolean open() { return answer == null; }
     }
 
+    /** What a study folder in the tree stands for. */
+    public enum Level {
+        DOMAIN("Domain"), SUBDOMAIN("Sub-domain"), TOPIC("Topic"), SUBTOPIC("Sub-topic");
+        private final String label;
+        Level(String label) { this.label = label; }
+        @Override public String toString() { return label; }
+
+        /** What can be added inside. */
+        public List<Level> inside() { return this == DOMAIN || this == SUBDOMAIN ? List.of(SUBDOMAIN, TOPIC) : List.of(SUBTOPIC); }
+    }
+
+    public static final String TOPIC = "studies.topic";
+    public static final String DOMAINS = "studies.subjects";
+
     private static final String COLUMNS = "id, node_id, mode, question, answer, sources, answered_by, created_at";
     private static final String RULES = """
             Use the numbered excerpts from the user's own documents first, and cite them like [1] after each claim they support.
@@ -48,7 +62,7 @@ public final class StudyService {
     /** The topic and the topics above it, broadest first. */
     private List<Node> chain(Node topic) throws SQLException {
         List<Node> chain = new ArrayList<>();
-        for (Optional<Node> n = Optional.of(topic); n.isPresent() && n.get().kind() == Node.Kind.FOLDER && "studies.topic".equals(n.get().view());
+        for (Optional<Node> n = Optional.of(topic); n.isPresent() && n.get().kind() == Node.Kind.FOLDER && TOPIC.equals(n.get().view());
                 n = n.get().parentId() == null ? Optional.empty() : workspace.find(n.get().parentId())) chain.add(n.get());
         Collections.reverse(chain);
         return chain;
@@ -78,13 +92,80 @@ public final class StudyService {
         return made;
     }
 
-    /** Folder the topic searches, or an empty string for all. */
-    public String folder(Node topic) throws SQLException {
-        return db.query("SELECT folder FROM study_topic WHERE node_id = ?", r -> r.getString(1), topic.id()).stream().findFirst().orElse("");
+    /** Null for the Studies activity itself. A folder that was moved takes a level that fits its new place. */
+    public Level level(Node topic) throws SQLException {
+        if (topic.kind() != Node.Kind.FOLDER || !TOPIC.equals(topic.view())) return null;
+        List<Node> chain = chain(topic);
+        Level level = Level.DOMAIN;
+        for (Node n : chain.subList(1, chain.size())) {
+            List<Level> possible = level.inside();
+            String saved = db.query("SELECT level FROM study_topic WHERE node_id = ?", r -> String.valueOf(r.getString(1)), n.id()).stream().findFirst().orElse("");
+            level = possible.stream().filter(l -> l.name().equals(saved)).findFirst().orElse(possible.getLast());
+        }
+        return level;
     }
 
-    public void folder(Node topic, String folder) throws SQLException {
-        db.update("INSERT INTO study_topic(node_id, folder) VALUES (?, ?) ON CONFLICT(node_id) DO UPDATE SET folder = excluded.folder", topic.id(), folder);
+    /** Adds a domain at the top when parent is null or the list of domains, otherwise something inside the parent. */
+    public Node add(Node parent, Level level, String title) throws SQLException {
+        Level above = parent == null ? null : level(parent);
+        if (level == Level.DOMAIN ? above != null : above == null || !above.inside().contains(level)) {
+            throw new IllegalArgumentException("A " + level.toString().toLowerCase(java.util.Locale.ROOT) + " can't be added here.");
+        }
+        Node in = level != Level.DOMAIN ? parent : workspace.all().stream().filter(n -> DOMAINS.equals(n.view())).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("The Domains folder was deleted. Restore it from Settings, under Deleted items."));
+        return db.transaction(() -> {
+            Node made = workspace.createFolder(in, title);
+            db.update("INSERT INTO study_topic(node_id, level) VALUES (?, ?)", made.id(), level.name());
+            return made;
+        });
+    }
+
+    /** What is directly inside, in the order of the tree. */
+    public List<Node> inside(Node topic) throws SQLException {
+        return workspace.all().stream().filter(n -> TOPIC.equals(n.view()) && n.parentId() != null && n.parentId() == topic.id()).toList();
+    }
+
+    /** The folders linked to this domain or topic itself. They are only read. */
+    public List<Path> folders(Node topic) throws SQLException {
+        return db.query("SELECT path FROM study_folder WHERE node_id = ? ORDER BY path COLLATE NOCASE", r -> Path.of(r.getString(1)), topic.id());
+    }
+
+    public void link(Node topic, String folder) throws SQLException {
+        db.update("INSERT OR IGNORE INTO study_folder(node_id, path) VALUES (?, ?)", topic.id(), com.base13.sudasa.core.Settings.directory(folder).toString());
+    }
+
+    public void unlink(Node topic, Path folder) throws SQLException {
+        db.update("DELETE FROM study_folder WHERE node_id = ? AND path = ?", topic.id(), folder.toString());
+    }
+
+    /** Every linked folder of everything that still exists. */
+    public List<Path> linkedFolders() throws SQLException {
+        return db.query("SELECT DISTINCT f.path FROM study_folder f JOIN node n ON n.id = f.node_id WHERE n.deleted_at IS NULL", r -> Path.of(r.getString(1)));
+    }
+
+    /**
+     * Where a domain or topic looks: its own folders and those of everything inside it. Without any, the folders of the
+     * closest one above that has some. Empty means all study folders.
+     */
+    public List<Path> scope(Node topic) throws SQLException {
+        List<Node> all = workspace.all();
+        List<Path> here = new ArrayList<>();
+        gather(topic, all, here);
+        List<Node> chain = chain(topic);
+        for (int i = chain.size() - 2; i >= 0 && here.isEmpty(); i--) here.addAll(folders(chain.get(i)));
+        return here.stream().distinct().toList();
+    }
+
+    private void gather(Node topic, List<Node> all, List<Path> into) throws SQLException {
+        into.addAll(folders(topic));
+        if (topic.kind() != Node.Kind.FOLDER) return;
+        for (Node n : all) if (TOPIC.equals(n.view()) && n.parentId() != null && n.parentId() == topic.id()) gather(n, all, into);
+    }
+
+    /** The question that asks for a full lesson on a topic. */
+    public String lesson(Node topic) throws SQLException {
+        List<Node> chain = chain(topic);
+        return "Teach me " + topic.title() + (chain.size() < 2 ? "" : ", as part of " + String.join(" › ", chain.subList(0, chain.size() - 1).stream().map(Node::title).toList())) + ".";
     }
 
     /** Puts together exactly what would be sent. General instructions come first, then the subject's, then the topic's. */

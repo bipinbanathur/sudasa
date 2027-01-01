@@ -32,7 +32,7 @@ final class StudyListPage implements Page {
     }
 
     ScrollPane root() { return root; }
-    String title() { return view.equals(SUBJECTS) ? "Subjects" : "Open questions"; }
+    String title() { return view.equals(SUBJECTS) ? "Domains" : "Open questions"; }
 
     @Override public void refresh() {
         Label title = new Label(title());
@@ -48,28 +48,33 @@ final class StudyListPage implements Page {
         List<Node> nodes = window.context().workspace().all();
         Optional<Node> top = nodes.stream().filter(n -> SUBJECTS.equals(n.view())).findFirst();
         if (top.isEmpty()) return;
-        Button add = new Button("New subject…");
-        add.setOnAction(e -> Dialogs.ask("Name of the new subject", "").ifPresent(name -> Dialogs.attempt("The subject was not added",
-                () -> window.show(window.context().workspace().createFolder(top.get(), name)))));
-        content.getChildren().addAll(note("Open a subject to search your study folders, ask questions and keep the answers. "
-                + "Right-click a subject on the left to add topics inside it."), add);
+        Button add = new Button("New domain…");
+        add.setOnAction(e -> window.addStudy(top.get(), StudyService.Level.DOMAIN));
+        content.getChildren().addAll(note("Each domain can hold sub-domains, topics and sub-topics, and each of them can have its own folders. "
+                + "Open one to read what is in its folders, ask questions and keep the answers. AI is used only when you choose it."), add);
         addTopics(nodes, top.get().id(), 0);
     }
 
-    private void addTopics(List<Node> nodes, long parent, int depth) {
+    private void addTopics(List<Node> nodes, long parent, int depth) throws Exception {
         for (Node n : nodes) {
             if (n.isDocument() || n.parentId() == null || n.parentId() != parent) continue;
             Hyperlink link = new Hyperlink(n.title());
             link.setOnAction(e -> window.show(n));
-            VBox.setMargin(link, new Insets(0, 0, 0, depth * 24));
-            content.getChildren().add(link);
+            var studies = window.context().studies();
+            int folders = studies.folders(n).size();
+            Label about = new Label(studies.level(n) + (folders == 0 ? "" : folders == 1 ? "  ·  1 folder" : "  ·  " + folders + " folders"));
+            about.getStyleClass().addAll("text-small", "text-muted");
+            HBox line = new HBox(10, link, about);
+            line.setAlignment(Pos.CENTER_LEFT);
+            VBox.setMargin(line, new Insets(0, 0, 0, depth * 24));
+            content.getChildren().add(line);
             addTopics(nodes, n.id(), depth + 1);
         }
     }
 
     private void questions() throws Exception {
         List<StudyService.Entry> open = window.context().studies().openQuestions();
-        content.getChildren().add(note(open.isEmpty() ? "No open questions. On a subject's page, write a question and choose Keep as open question."
+        content.getChildren().add(note(open.isEmpty() ? "No open questions. On a topic's page, write a question and choose Keep as open question."
                 : "Questions you kept to answer later."));
         for (StudyService.Entry q : open) {
             Optional<Node> topic = window.context().workspace().find(q.topicId());

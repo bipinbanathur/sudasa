@@ -117,6 +117,8 @@ final class MainWindow {
     AiWork ai() { return ai; }
 
     void newsChanged() {
+        Tab settings = findTab("settings");
+        if (settings != null) ((SettingsPage) settings.getContent().getProperties().get(SettingsPage.class)).newsChanged();
         Tab tab = tabs.getSelectionModel().getSelectedItem();
         if (page(tab) instanceof NewsPage p) p.refresh();
         else if (tab != null && "home".equals(tab.getUserData())) home.refresh();
@@ -230,6 +232,7 @@ final class MainWindow {
         if (tab == null) return;
         if ("home".equals(tab.getUserData())) home.refresh();
         if (page(tab) != null) page(tab).refresh();
+        if ("settings".equals(tab.getUserData())) ((SettingsPage) tab.getContent().getProperties().get(SettingsPage.class)).newsChanged();
         Long id = item(tab);
         if (id != null) {
             Dialogs.attempt("The location could not be shown", () -> {
@@ -336,6 +339,13 @@ final class MainWindow {
                     show(context.posts().create(type, name, material, sources));
                     status(material.isBlank() ? "Write over the hints, or choose Write with AI" : "The material is kept with this post. See it under More.");
                 }));
+    }
+
+    /** Asks for a name and adds a domain, sub-domain, topic or sub-topic. */
+    void addStudy(Node parent, com.base13.sudasa.core.study.StudyService.Level level) {
+        String what = level.toString().toLowerCase(java.util.Locale.ROOT);
+        Dialogs.ask("Name of the new " + what + (level == com.base13.sudasa.core.study.StudyService.Level.DOMAIN ? "" : " in " + parent.title()), "").ifPresent(name ->
+                Dialogs.attempt("The " + what + " was not added", () -> show(context.studies().add(parent, level, name))));
     }
 
     private record StudyKey(long topic) { }
@@ -541,7 +551,7 @@ final class MainWindow {
                     }));
                 });
                 context.news().search(text, 30).forEach(s -> hits.add(new Hit(s.lead().title(), "News · " + String.join(", ", s.publishers()), "", () -> openStory(s))));
-                context.knowledge().search(text, null, 30).forEach(p -> hits.add(new Hit(p.source(), "Your study folders",
+                context.knowledge().search(text, List.of(), 30).forEach(p -> hits.add(new Hit(p.source(), "Your study folders",
                         p.text().substring(0, Math.min(160, p.text().length())).replaceAll("\\s+", " "), () -> openFile(p.file()))));
                 return hits;
             }

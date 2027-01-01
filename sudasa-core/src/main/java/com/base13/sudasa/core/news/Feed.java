@@ -22,8 +22,11 @@ import org.jsoup.parser.Parser;
 /** What a news feed (RSS, RSS 1.0 or Atom) says. Reads loosely, because many feeds are not quite correct. */
 record Feed(String title, List<Item> items) {
 
-    /** {@code published} is null when the feed gives no usable time. */
-    record Item(String title, String url, String summary, String author, Instant published) { }
+    /**
+     * {@code published} is null when the feed gives no usable time. {@code publisher} is set when the feed gathers reports of others.
+     * {@code full} is the whole report, when the feed brings it along.
+     */
+    record Item(String title, String url, String summary, String author, Instant published, String publisher, String full) { }
 
     private static final int MAX_ITEMS = 200;
     private static final int MAX_SUMMARY = 700;
@@ -46,9 +49,16 @@ record Feed(String title, List<Item> items) {
             Element author = child(e, "author");
             String by = first(text(e, "dc:creator"), author == null ? "" : first(text(author, "name"), author.text()));
             items.add(new Item(cut(title, 300), url, summary, cut(plain(by), 200),
-                    time(first(text(e, "pubdate"), text(e, "published"), text(e, "dc:date"), text(e, "updated")))));
+                    time(first(text(e, "pubdate"), text(e, "published"), text(e, "dc:date"), text(e, "updated"))),
+                    cut(plain(first(text(e, "news:source"), text(e, "source"))), 100), full(first(text(e, "content:encoded"), text(e, "content")), summary)));
         }
         return new Feed(cut(plain(text(channel == null ? root : channel, "title")), 100), items);
+    }
+
+    /** Only text that is clearly more than the summary counts as the whole report. */
+    private static String full(String html, String summary) {
+        String text = PageReader.paragraphs(html);
+        return text.length() > 800 && text.length() > summary.length() * 1.5 ? text.substring(0, Math.min(text.length(), 60_000)) : "";
     }
 
     private static Element child(Element parent, String tag) {
@@ -88,6 +98,11 @@ record Feed(String title, List<Item> items) {
         try {
             URI uri = URI.create(base).resolve(link.strip().replace(" ", "%20"));
             if (uri.getHost() == null || !uri.getScheme().matches("(?i)https?")) return null;
+            // Bing News links pass through its own counter; the publisher's address is inside.
+            if (uri.getHost().endsWith("bing.com") && String.valueOf(uri.getPath()).endsWith("apiclick.aspx")) {
+                java.util.regex.Matcher inner = java.util.regex.Pattern.compile("(?:^|&)url=([^&]+)").matcher(String.valueOf(uri.getRawQuery()));
+                if (inner.find()) return webAddress(java.net.URLDecoder.decode(inner.group(1), java.nio.charset.StandardCharsets.UTF_8), base);
+            }
             return uri.toString().replaceAll("#.*$", "").replaceAll("(?<=[?&])(utm_[a-z]+|at_[a-z]+)=[^&]*&?", "").replaceAll("[?&]$", "");
         } catch (IllegalArgumentException e) {
             return null;

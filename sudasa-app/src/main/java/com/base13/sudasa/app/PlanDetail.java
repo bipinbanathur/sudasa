@@ -13,7 +13,9 @@ import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
 import javafx.scene.control.CheckBox;
+import javafx.scene.control.ButtonType;
 import javafx.scene.control.ChoiceDialog;
+import javafx.scene.control.Dialog;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.DatePicker;
 import javafx.scene.control.Label;
@@ -155,12 +157,13 @@ final class PlanDetail {
         int row = 0;
         grid.addRow(row++, new Label("Status"), status);
         grid.addRow(row++, new Label("Priority"), combo(List.of(PlanItem.Priority.values()), item.priority(), v -> change(i -> i.withPriority(v))));
-        grid.addRow(row++, new Label("Start"), date(item.start(), v -> change(i -> i.withDates(v, i.due()))));
-        grid.addRow(row++, new Label("Due"), date(item.due(), v -> change(i -> i.withDates(i.start(), v))));
+        grid.addRow(row++, new Label("Start date"), date(item.start(), v -> change(i -> i.startingOn(v))));
+        grid.addRow(row++, new Label("End date"), date(item.due(), v -> change(i -> i.withDates(i.start(), v))));
         grid.addRow(row++, new Label("Repeat"), combo(List.of(PlanItem.Repeat.values()), item.repeat(), v -> change(i -> i.withRepeat(v))));
         grid.addRow(row++, new Label("Category"), combo(categories, current, v -> change(i -> i.withCategory(v == NONE ? null : Long.valueOf(v.id())))));
         grid.addRow(row++, new Label("Type"), combo(List.of(PlanItem.Type.values()), item.type(), v -> change(i -> i.withType(v))));
-        grid.addRow(row, new Label("Part of"), combo(List.of(PlanItem.Period.values()), item.period(), v -> change(i -> i.withPeriod(v)), p -> p + " plan"));
+        grid.addRow(row, new Label("Plan"), combo(PlanItem.Period.listed(), item.period(),
+                v -> change(i -> i.plannedFor(v, i.start() != null ? i.start() : i.due() != null ? i.due() : LocalDate.now())), PlanItem.Period::plan));
 
         percent = new Slider(0, 100, item.percent());
         percent.setBlockIncrement(5);
@@ -259,11 +262,46 @@ final class PlanDetail {
 
     void addInside(PlanItem parent, LongConsumer then) {
         if (!save()) return;
-        Dialogs.ask("New item inside " + parent.title(), "").ifPresent(name -> Dialogs.attempt("The item was not added", () -> {
-            PlanItem added = plans().createInside(parent, name);
+        TextField name = new TextField();
+        name.setPrefColumnCount(28);
+        ComboBox<PlanItem.Type> type = new ComboBox<>();
+        type.getItems().setAll(PlanItem.Type.values());
+        type.setValue(parent.type().child());
+        ComboBox<PlanItem.Period> plan = new ComboBox<>();
+        plan.setConverter(new StringConverter<>() {
+            @Override public String toString(PlanItem.Period p) { return p == null ? "" : p.plan(); }
+            @Override public PlanItem.Period fromString(String s) { return null; }
+        });
+        plan.getItems().setAll(PlanItem.Period.listed());
+        plan.setValue(parent.period());
+        LocalDate today = LocalDate.now();
+        boolean later = parent.start() != null && parent.start().isAfter(today) || parent.due() != null && parent.due().isBefore(today);
+        DatePicker day = new DatePicker(later ? parent.start() != null ? parent.start() : parent.due() : today);
+        Label ends = new Label();
+        Runnable tell = () -> ends.setText(day.getValue() == null ? "Without dates" : PlansPage.DATE.format(plan.getValue().first(day.getValue()))
+                + " to " + PlansPage.DATE.format(plan.getValue().last(day.getValue())));
+        plan.valueProperty().addListener((o, a, b) -> tell.run());
+        day.valueProperty().addListener((o, a, b) -> tell.run());
+        tell.run();
+        GridPane grid = new GridPane(12, 8);
+        grid.addRow(0, new Label("Name"), name);
+        grid.addRow(1, new Label("Type"), type);
+        grid.addRow(2, new Label("Plan"), plan);
+        grid.addRow(3, new Label("For"), day);
+        grid.add(ends, 1, 4);
+        Dialog<ButtonType> dialog = new Dialog<>();
+        dialog.setTitle("SuDasa");
+        dialog.setHeaderText("New item inside " + parent.title());
+        dialog.getDialogPane().setContent(grid);
+        dialog.getDialogPane().getButtonTypes().setAll(ButtonType.OK, ButtonType.CANCEL);
+        javafx.application.Platform.runLater(name::requestFocus);
+        if (dialog.showAndWait().filter(ButtonType.OK::equals).isEmpty()) return;
+        Dialogs.attempt("The item was not added", () -> {
+            PlanItem added = plans().createInside(parent, name.getText(), type.getValue(), plan.getValue(), day.getValue());
             changed.run();
             then.accept(added.id());
-        }));
+            window.status("Added to the " + plan.getValue().plan().toLowerCase(java.util.Locale.ROOT) + " plan");
+        });
     }
 
     void delete(PlanItem target) {

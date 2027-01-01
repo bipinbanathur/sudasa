@@ -42,7 +42,7 @@ class CoreTest {
     @Test void firstRunCreatesTheFourActivitiesOnce() throws Exception {
         List<String> expected = List.of("News", "Plans", "Studies & Research", "Social Media Posts");
         assertEquals(expected, ws.all().stream().filter(n -> n.parentId() == null).map(Node::title).toList());
-        assertEquals(List.of("Law", "Technology", "Economics"), childrenOf(named("Subjects")));
+        assertEquals(List.of("Law", "Technology", "Economics"), childrenOf(named("Domains")));
         reopen();
         assertEquals(expected, ws.all().stream().filter(n -> n.parentId() == null).map(Node::title).toList());
     }
@@ -88,12 +88,13 @@ class CoreTest {
 
     @Test void reorderAndMove() throws Exception {
         Node plans = named("Plans");
+        assertEquals(List.of("Daily", "Weekly", "Monthly", "Yearly"), childrenOf(plans));
+        ws.reorder(named("Yearly"), -1);
+        assertEquals(List.of("Daily", "Weekly", "Yearly", "Monthly"), childrenOf(plans));
         ws.reorder(named("Daily"), -1);
-        assertEquals(List.of("Annual", "Monthly", "Daily", "Weekly"), childrenOf(plans));
-        ws.reorder(named("Annual"), -1);
-        assertEquals("Annual", childrenOf(plans).getFirst());
+        assertEquals("Daily", childrenOf(plans).getFirst());
 
-        Node subjects = named("Subjects");
+        Node subjects = named("Domains");
         assertThrows(IllegalArgumentException.class, () -> ws.move(subjects, named("Law")));
         Node doc = ws.createDocument(named("Law"), "Contracts");
         ws.move(named("Law"), plans);
@@ -243,6 +244,30 @@ class CoreTest {
         try (Database now = new Database(file)) {
             assertEquals(java.util.Arrays.asList("news.all", "news.topic", "news.saved", "social.all", "social.LINKEDIN", null),
                     now.query("SELECT view FROM node ORDER BY id", r -> r.getString(1)));
+        }
+    }
+
+    @Test void dataFromTheVersionBeforeKeepsItsPlansTopicsAndFolders() throws Exception {
+        Path file = temp.resolve("before.db");
+        try (Database old = new Database(file, Database.MIGRATIONS.subList(0, 4))) {
+            String add = "INSERT INTO node(id, parent_id, module, kind, title, view, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0)";
+            old.update(add, 1, null, "plans", "ACTIVITY", "Plans", "plans.all", 0);
+            String[][] plans = {{"Annual", "plans.year"}, {"Monthly", "plans.month"}, {"Weekly", "plans.week"}, {"Daily", "plans.day"}, {"Plan notes", null}};
+            for (int i = 0; i < plans.length; i++) old.update(add, 2 + i, 1, "plans", "FOLDER", plans[i][0], plans[i][1], i);
+            old.update(add, 10, null, "studies", "ACTIVITY", "Studies", "studies.topic", 1);
+            old.update(add, 11, 10, "studies", "FOLDER", "Subjects", "studies.subjects", 0);
+            old.update(add, 12, 11, "studies", "FOLDER", "Law", "studies.topic", 0);
+            old.update("INSERT INTO study_topic(node_id, folder) VALUES (12, '/books/law')");
+            old.update(add, 20, null, "news", "ACTIVITY", "News", "news.all", 2);
+            old.update(add, 21, 20, "news", "FOLDER", "Kerala", "news.topic", 0);
+            old.update("INSERT INTO news_topic(node_id, words) VALUES (21, '')");
+        }
+        try (Database now = new Database(file)) {
+            assertEquals(List.of("Daily", "Weekly", "Monthly", "Yearly", "Plan notes"),
+                    now.query("SELECT title FROM node WHERE parent_id = 1 ORDER BY position, id", r -> r.getString(1)));
+            assertEquals(List.of("Domains"), now.query("SELECT title FROM node WHERE id = 11", r -> r.getString(1)));
+            assertEquals(List.of("/books/law"), now.query("SELECT path FROM study_folder WHERE node_id = 12", r -> r.getString(1)));
+            assertEquals(List.of("Kerala"), now.query("SELECT words FROM news_topic", r -> r.getString(1)));
         }
     }
 }

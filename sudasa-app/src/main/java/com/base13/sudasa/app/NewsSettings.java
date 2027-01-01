@@ -35,6 +35,7 @@ final class NewsSettings {
     private final MainWindow window;
     private final ListView<Source> list = new ListView<>();
     private final Label status = note("");
+    private final GridPane topics = new GridPane(12, 8);
 
     NewsSettings(MainWindow window) { this.window = window; }
 
@@ -83,7 +84,29 @@ final class NewsSettings {
         when.addRow(0, new Label("Collect news"), timing);
         when.addRow(1, new Label("Stories for each topic in the brief"), count);
 
-        GridPane topics = new GridPane(12, 8);
+        CheckBox full = new CheckBox("Read the whole report on the publisher's page when I open a story");
+        full.setSelected(window.context().settings().newsInFull());
+        full.setOnAction(e -> Dialogs.attempt("The setting was not saved", () -> window.context().settings().newsInFull(full.isSelected())));
+        fillTopics();
+        return new VBox(12, heading("Topics and places I follow"),
+                note("SuDasa marks every story with the topics and places it belongs to. It finds them by the tags you write here, separated by commas: words, names, towns or institutions. "
+                        + "Their order on the left is their order in the daily brief."),
+                new FlowPane(8, 8, button("Follow a topic…", () -> window.news().follow(false)), button("Follow a place…", () -> window.news().follow(true))), topics,
+                heading("Sources"), note("SuDasa reads the public news feeds of the publishers you choose, directly from them. Like any website you visit, they can see your internet address, but nothing you keep here. Opening a story also opens its page at the publisher, unless you turn that off below. No AI is used for this."),
+                list, new FlowPane(8, 8, suggested, add, topic, rename, toggle, remove), status, when, auto, full);
+    }
+
+    /** Shows topics and sources added elsewhere, unless the user is writing tags at this moment. */
+    void refresh() {
+        if (topics.getChildren().stream().anyMatch(n -> n instanceof TextField && n.isFocused())) return;
+        Dialogs.attempt("The topics could not be loaded", () -> {
+            fillTopics();
+            reload();
+        });
+    }
+
+    private void fillTopics() throws Exception {
+        topics.getChildren().clear();
         int row = 0;
         for (Node t : news().topics()) {
             TextField words = new TextField(news().words(t));
@@ -97,12 +120,17 @@ final class NewsSettings {
             });
             Label name = new Label(t.title());
             name.setMinWidth(Region.USE_PREF_SIZE);
-            topics.addRow(row++, name, words);
+            ChoiceBox<String> kind = new ChoiceBox<>();
+            kind.getItems().setAll("Topic", "Place");
+            kind.setValue(news().place(t) ? "Place" : "Topic");
+            kind.valueProperty().addListener((o, a, b) -> Dialogs.attempt("It was not changed", () -> news().place(t, b.equals("Place"))));
+            boolean searched = news().sources().stream().anyMatch(s -> s.url().startsWith("https://www.bing.com/") && s.topicId() != null && s.topicId() == t.id());
+            Button bing = button(searched ? "On Bing News" : "Add Bing News…", () -> {
+                if (Dialogs.confirm("Look for " + t.title() + " on Bing News?", "You get reports from many publishers. Microsoft's Bing News gets the tags of this topic each time news is collected.", "Add")) window.news().search(t);
+            });
+            bing.setDisable(searched);
+            topics.addRow(row++, name, kind, words, bing);
         }
-        return new VBox(12, note("SuDasa reads the public news feeds of the publishers you choose, directly from them. Like any website you visit, they can see your internet address, but nothing you keep here. No AI is used for this."),
-                list, new FlowPane(8, 8, suggested, add, topic, rename, toggle, remove), status, when, auto, heading("What belongs to each topic"),
-                note("Write words, places, people or institutions, separated by commas. The order of the topics on the left is their order in the brief. "
-                        + "To add a topic, right-click News on the left and choose New sub-activity."), topics);
     }
 
     private interface Change { Optional<Source> apply(Source s) throws Exception; }

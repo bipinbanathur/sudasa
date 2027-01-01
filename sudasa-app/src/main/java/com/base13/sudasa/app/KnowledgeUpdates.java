@@ -10,7 +10,6 @@ import javafx.beans.property.ReadOnlyBooleanWrapper;
 import javafx.beans.property.ReadOnlyStringProperty;
 import javafx.beans.property.ReadOnlyStringWrapper;
 import javafx.concurrent.Task;
-import com.base13.sudasa.core.Settings;
 import com.base13.sudasa.core.knowledge.KnowledgeBase;
 
 /** Reads the study folders in the background and reports how far it is. Used on the JavaFX thread only. */
@@ -37,7 +36,7 @@ final class KnowledgeUpdates {
             return;
         }
         Dialogs.attempt("The study folders could not be read", () -> {
-            List<Path> folders = window.context().settings().knowledgeFolders().stream().map(Settings.KnowledgeFolder::path).map(Path::of).toList();
+            List<Path> folders = window.context().studyFolders();
             KnowledgeBase knowledge = window.context().knowledge();
             Task<KnowledgeBase.Summary> task = new Task<>() {
                 @Override protected KnowledgeBase.Summary call() throws Exception {

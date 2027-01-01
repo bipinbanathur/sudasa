@@ -113,6 +113,14 @@ public final class Settings {
         put("ai.limit", Double.toString(dollars));
     }
 
+    /** How the plans are laid out. */
+    public PlanService.GroupBy planGroups() throws SQLException { return PlanService.GroupBy.valueOf(get("plans.groups", PlanService.GroupBy.NOTHING.name())); }
+    public void planGroups(PlanService.GroupBy value) throws SQLException { put("plans.groups", value.name()); }
+
+    /** Whether opening a news story also reads the whole report on the publisher's page. */
+    public boolean newsInFull() throws SQLException { return get("news.full", "true").equals("true"); }
+    public void newsInFull(boolean value) throws SQLException { put("news.full", Boolean.toString(value)); }
+
     public NewsTiming newsTiming() throws SQLException { return NewsTiming.valueOf(get("news.timing", NewsTiming.ASK.name())); }
     public void newsTiming(NewsTiming value) throws SQLException { put("news.timing", value.name()); }
 
@@ -126,7 +134,8 @@ public final class Settings {
         put("news.brief.stories", Integer.toString(value));
     }
 
-    private static Path directory(String text) {
+    /** An existing folder that can be read. */
+    public static Path directory(String text) {
         Path path;
         try {
             path = Path.of(text.strip());

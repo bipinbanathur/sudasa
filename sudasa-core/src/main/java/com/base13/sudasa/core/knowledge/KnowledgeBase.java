@@ -195,25 +195,58 @@ public final class KnowledgeBase implements AutoCloseable {
 
     /**
      * Passages that fit the question, best first. Those with every word come before those with only some.
-     * {@code folder} limits the search to one folder; null searches everything.
+     * {@code folders} limits the search to some folders; with none, everything is searched.
      */
-    public List<Passage> search(String question, Path folder, int limit) throws SQLException {
+    public List<Passage> search(String question, List<Path> folders, int limit) throws SQLException {
         List<String> words = words(question);
         if (words.isEmpty()) return List.of();
         Map<Long, Passage> hits = new LinkedHashMap<>();
         for (String joiner : List.of(" AND ", " OR ")) {
             if (hits.size() >= limit) break;
             String match = words.stream().map(w -> '"' + w + '"').collect(Collectors.joining(joiner));
-            String prefix = folder == null ? "" : folder.toString().endsWith(java.io.File.separator) ? folder.toString() : folder + java.io.File.separator;
+            List<Object> values = new ArrayList<>(List.of(match));
+            for (Path folder : folders) {
+                String prefix = folder.toString().endsWith(java.io.File.separator) ? folder.toString() : folder + java.io.File.separator;
+                values.add(prefix.length());
+                values.add(prefix);
+            }
+            values.add(limit);
+            String where = folders.isEmpty() ? "" : "AND (" + String.join(" OR ", java.util.Collections.nCopies(folders.size(), "substr(d.path, 1, ?) = ?")) + ") ";
             for (Passage p : db.query("SELECT p.id, d.path, p.place, p.heading, p.text FROM passage_text t JOIN passage p ON p.id = t.rowid "
-                    + "JOIN doc d ON d.id = p.doc_id WHERE passage_text MATCH ? AND substr(d.path, 1, ?) = ? "
+                    + "JOIN doc d ON d.id = p.doc_id WHERE passage_text MATCH ? " + where
                     + "ORDER BY bm25(passage_text, 1.0, 3.0, 2.0) LIMIT ?",
                     r -> new Passage(r.getLong(1), Path.of(r.getString(2)), r.getString(3), r.getString(4), r.getString(5)),
-                    match, prefix.length(), prefix, limit)) {
+                    values.toArray())) {
                 if (hits.size() < limit) hits.putIfAbsent(p.id(), p);
             }
         }
         return List.copyOf(hits.values());
+    }
+
+    /** Whether a file of this kind can be read and searched. */
+    public static boolean readable(Path file) { return TextExtractor.TYPES.contains(TextExtractor.type(file)); }
+
+    /** A part of a document in reading order, starting at passage {@code from}. Empty when it has not been read yet or has no text. */
+    public List<Passage> read(Path file, int from, int count) throws SQLException {
+        return db.query("SELECT p.id, d.path, p.place, p.heading, p.text FROM passage p JOIN doc d ON d.id = p.doc_id WHERE d.path = ? ORDER BY p.id LIMIT ? OFFSET ?",
+                r -> new Passage(r.getLong(1), Path.of(r.getString(2)), r.getString(3), r.getString(4), r.getString(5)), file.toString(), count, from);
+    }
+
+    public int length(Path file) throws SQLException {
+        return db.query("SELECT COUNT(*) FROM passage p JOIN doc d ON d.id = p.doc_id WHERE d.path = ?", r -> r.getInt(1), file.toString()).getFirst();
+    }
+
+    /** Why a document has no text, or null. */
+    public String problem(Path file) throws SQLException {
+        return db.query("SELECT problem FROM doc WHERE path = ?", r -> String.valueOf(r.getString(1)), file.toString()).stream().filter(p -> !p.equals("null")).findFirst().orElse(null);
+    }
+
+    /** Folders and files directly in a folder, folders first. Hidden ones are left out. */
+    public static List<Path> list(Path folder) throws IOException {
+        try (var all = Files.list(folder)) {
+            return all.filter(p -> !p.getFileName().toString().startsWith(".") && !p.getFileName().toString().startsWith("~$"))
+                    .sorted(java.util.Comparator.comparing((Path p) -> !Files.isDirectory(p)).thenComparing(p -> p.getFileName().toString(), String.CASE_INSENSITIVE_ORDER)).toList();
+        }
     }
 
     /** The registered folders and the folders up to two levels inside them that hold indexed documents. */

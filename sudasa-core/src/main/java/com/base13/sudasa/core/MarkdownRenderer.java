@@ -16,6 +16,9 @@ public final class MarkdownRenderer {
     /** Link scheme for other SuDasa items, for example sudasa:12. */
     public static final String LINK_SCHEME = "sudasa";
 
+    /** Text from elsewhere, to be shown as it is and never as formatting. */
+    public static String escape(String text) { return text.replaceAll("([\\\\`*_\\[\\]<>#|~])", "\\\\$1"); }
+
     private static final List<Extension> EXTENSIONS = List.of(TablesExtension.create(),
             StrikethroughExtension.create(), TaskListItemsExtension.create());
 

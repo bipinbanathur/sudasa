@@ -21,6 +21,8 @@ import javafx.scene.input.MouseButton;
 import com.base13.sudasa.core.MarkdownRenderer;
 import com.base13.sudasa.core.Node;
 import com.base13.sudasa.core.Workspace;
+import com.base13.sudasa.core.news.NewsService;
+import com.base13.sudasa.core.study.StudyService;
 
 /** The left pane: every activity, sub-activity and document. */
 final class NavigationTree {
@@ -192,13 +194,30 @@ final class NavigationTree {
                         "- [" + node.title().replaceAll("([\\[\\]\\\\])", "\\\\$1") + "](" + MarkdownRenderer.LINK_SCHEME + ":" + node.id() + ")");
             })));
         } else {
-            menu.getItems().addAll(item("New document…", () -> newDocument(node)), item("New sub-activity…", () -> newFolder(node)));
+            menu.getItems().addAll(item("New document…", () -> newDocument(node)));
+            menu.getItems().addAll(additions(node));
         }
         menu.getItems().addAll(new SeparatorMenuItem(), item("Rename…", () -> rename(node)));
         if (node.kind() != Node.Kind.ACTIVITY) menu.getItems().add(item("Move to…", () -> move(node)));
         menu.getItems().addAll(item("Move up", () -> reorder(node, -1)), item("Move down", () -> reorder(node, 1)),
                 new SeparatorMenuItem(), item("Delete…", () -> delete(node)));
         return menu;
+    }
+
+    /** What can be added in this place, in the words that fit it. */
+    private List<MenuItem> additions(Node node) {
+        try {
+            var studies = window.context().studies();
+            if (StudyService.DOMAINS.equals(node.view())) return List.of(item("New domain…", () -> window.addStudy(node, StudyService.Level.DOMAIN)));
+            StudyService.Level level = studies.level(node);
+            if (level != null) return level.inside().stream().map(l -> item("New " + l.toString().toLowerCase(java.util.Locale.ROOT) + "…", () -> window.addStudy(node, l))).toList();
+        } catch (java.sql.SQLException e) {
+            // The general entry below still works.
+        }
+        if (NewsService.ALL.equals(node.view())) {
+            return List.of(item("Follow a new topic…", () -> window.news().follow(false)), item("Follow a new place…", () -> window.news().follow(true)));
+        }
+        return List.of(item("New sub-activity…", () -> newFolder(node)));
     }
 
     private final class Cell extends TreeCell<Node> {

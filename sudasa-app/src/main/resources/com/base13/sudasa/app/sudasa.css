@@ -8,3 +8,4 @@
 .tree-table-row-cell.overdue .tree-table-cell { -fx-text-fill: -color-danger-fg; }
 .tree-table-row-cell.closed .tree-table-cell { -fx-text-fill: -color-fg-subtle; }
 .label.warning { -fx-text-fill: -color-warning-fg; }
+.tree-table-row-cell.group .tree-table-cell { -fx-font-weight: bold; }

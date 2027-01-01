@@ -39,7 +39,7 @@ class StudyTest {
         assertNull(app.workspace().createFolder(named("Research Notes"), "Plain").view());
         app.workspace().move(torts, named("Research Notes"));
         assertNull(named("Torts").view());
-        app.workspace().move(named("Torts"), named("Subjects"));
+        app.workspace().move(named("Torts"), named("Domains"));
         assertEquals("studies.topic", named("Torts").view());
     }
 
@@ -82,5 +82,37 @@ class StudyTest {
         assertEquals(1, r.earlier().size());
         assertTrue(StudyService.asText(r).contains("Earlier answer: A"));
         assertTrue(r.roughTokens() > 50);
+    }
+
+    @Test void levelsAndTheirFolders() throws Exception {
+        var studies = app.studies();
+        Node tax = studies.add(law, StudyService.Level.SUBDOMAIN, "Tax law");
+        Node gst = studies.add(tax, StudyService.Level.TOPIC, "GST");
+        Node input = studies.add(gst, StudyService.Level.SUBTOPIC, "Input credit");
+        Node physics = studies.add(null, StudyService.Level.DOMAIN, "Physics");
+        assertEquals(List.of(StudyService.Level.DOMAIN, StudyService.Level.SUBDOMAIN, StudyService.Level.TOPIC, StudyService.Level.SUBTOPIC),
+                List.of(studies.level(law), studies.level(tax), studies.level(gst), studies.level(input)));
+        assertThrows(IllegalArgumentException.class, () -> studies.add(gst, StudyService.Level.DOMAIN, "No"));
+        // Folders made in the tree, as before, are topics. One that is moved fits its new place.
+        assertEquals(StudyService.Level.TOPIC, studies.level(app.workspace().createFolder(law, "Torts")));
+        app.workspace().move(gst, named("Domains"));
+        assertEquals(StudyService.Level.DOMAIN, studies.level(named("GST")));
+        app.workspace().move(named("GST"), tax);
+
+        Path a = Files.createDirectories(temp.resolve("a"));
+        Path b = Files.createDirectories(temp.resolve("b"));
+        assertEquals(List.of(), studies.scope(input));
+        studies.link(law, a.toString());
+        assertEquals(List.of(a), studies.scope(input));
+        studies.link(named("GST"), b.toString());
+        studies.link(named("GST"), a.toString());
+        assertEquals(List.of(a, b), studies.scope(input));
+        assertEquals(List.of(a, b), studies.scope(law));
+        assertEquals(List.of(), studies.scope(physics));
+        assertThrows(IllegalArgumentException.class, () -> studies.link(physics, temp.resolve("none").toString()));
+        assertEquals(2, studies.linkedFolders().size());
+        studies.unlink(named("GST"), b);
+        assertEquals(List.of(a), studies.linkedFolders());
+        assertEquals("Teach me Input credit, as part of Law › Tax law › GST.", studies.lesson(input));
     }
 }

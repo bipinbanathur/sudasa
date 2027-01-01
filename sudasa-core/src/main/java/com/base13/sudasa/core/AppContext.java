@@ -97,6 +97,14 @@ public final class AppContext implements AutoCloseable {
     public Settings settings() { return settings; }
     public InstructionFiles instructions() { return instructions; }
 
+    /** Every folder to search: those in Settings and those linked to domains and topics. */
+    public java.util.List<Path> studyFolders() throws SQLException {
+        java.util.Set<Path> all = new java.util.LinkedHashSet<>();
+        settings.knowledgeFolders().forEach(f -> all.add(Path.of(f.path())));
+        all.addAll(studies.linkedFolders());
+        return java.util.List.copyOf(all);
+    }
+
     public Path backup(Path folder) throws IOException, SQLException { return backups.backup(db, folder); }
 
     /** Replaces all data with a backup, after saving the current data as a backup of its own, which is returned. */

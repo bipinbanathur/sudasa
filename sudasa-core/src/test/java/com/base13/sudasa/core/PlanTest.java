@@ -51,7 +51,8 @@ class PlanTest {
         PlanItem inside = plans.createInside(year, "P");
         assertEquals(Type.PROJECT, inside.type());
         assertEquals(1L, inside.categoryId());
-        assertNull(inside.due());
+        assertEquals(Period.YEAR, inside.period());
+        assertEquals(year.due(), inside.due());
     }
 
     @Test void viewsShowTheRightItems() throws Exception {
@@ -61,12 +62,13 @@ class PlanTest {
         plans.create("Today", Period.DAY, DAY, null);
         plans.create("Late", Period.DAY, DAY.minusDays(20), null);
         plans.create("Undated", Period.DAY, null, null);
-        assertEquals(Set.of("Goal", "Inside goal", "Month"), titles(Period.YEAR, DAY, DAY));
-        assertEquals(Set.of("Month"), titles(Period.MONTH, DAY, DAY));
-        assertEquals(Set.of("Today"), titles(Period.WEEK, DAY, DAY.plusDays(30)));
+        plans.createInside(goal, "Month inside", Type.PROJECT, Period.MONTH, null);
+        assertEquals(Set.of("Goal", "Inside goal"), titles(Period.YEAR, DAY, DAY));
+        assertEquals(Set.of("Month", "Month inside"), titles(Period.MONTH, DAY, DAY));
+        assertEquals(Set.of("Month inside"), titles(Period.MONTH, DAY.plusMonths(2), DAY));
+        assertEquals(Set.of(), titles(Period.WEEK, DAY, DAY));
         assertEquals(Set.of("Today", "Late"), titles(Period.DAY, DAY, DAY));
         assertEquals(Set.of(), titles(Period.DAY, DAY.plusDays(1), DAY));
-        assertEquals(Set.of("Goal", "Inside goal"), titles(Period.DAY, LocalDate.of(2027, 12, 31), DAY));
         assertEquals(Set.of(), titles(Period.YEAR, DAY.plusYears(1), DAY));
     }
 
@@ -158,10 +160,11 @@ class PlanTest {
         assertTrue(plans.categories().stream().noneMatch(c -> c.path().startsWith("Work")));
     }
 
-    @Test void rescheduleKeepsTheLength() {
+    @Test void aPlannedItemEndsWithItsPeriod() {
         PlanItem item = new PlanItem(1, null, Type.TASK, Period.WEEK, "x", "", null, DAY, DAY.plusDays(4),
                 PlanItem.Priority.LOW, Status.NOT_STARTED, 0, true, Repeat.NONE, null);
-        assertEquals(DAY.plusDays(6), item.rescheduled(DAY.plusDays(10)).start());
+        assertEquals(List.of(LocalDate.of(2027, 2, 1), LocalDate.of(2027, 2, 28)), List.of(item.plannedFor(Period.MONTH, LocalDate.of(2027, 2, 9)).start(), item.plannedFor(Period.MONTH, LocalDate.of(2027, 2, 9)).due()));
+        assertEquals(LocalDate.of(2027, 1, 17), item.withPeriod(Period.WEEK).startingOn(DAY).due());
     }
 
     /** Data from the first version gets the plan pages on its existing folders. */
@@ -182,5 +185,29 @@ class PlanTest {
             assertEquals("plans.year", ws.find(2).orElseThrow().view());
             assertNull(ws.find(3).orElseThrow().view());
         }
+    }
+
+    private static String lines(java.util.List<PlanService.Row> rows, int depth) {
+        StringBuilder text = new StringBuilder();
+        for (var r : rows) text.append(" ".repeat(depth)).append(r.heading() != null ? "[" + r.heading() + "]" : r.item().title()).append(r.context() ? "*" : "").append('\n').append(lines(r.rows(), depth + 1));
+        return text.toString();
+    }
+
+    @Test void itemsAreGrouped() throws Exception {
+        PlanItem goal = plans.create("Goal", Type.GOAL, Period.YEAR, DAY, 1L);
+        PlanItem project = plans.createInside(goal, "Project", Type.PROJECT, Period.MONTH, DAY);
+        PlanItem task = plans.createInside(project, "Task", Type.TASK, Period.DAY, DAY);
+        plans.update(task.withCategory(3L));
+        plans.create("Loose", Type.TASK, Period.DAY, DAY, null);
+        var all = plans.load();
+        var day = all.inPeriod(Period.DAY, DAY, DAY).stream().map(all::get).sorted(PlanService.ORDER).toList();
+        var every = java.util.stream.StreamSupport.stream(all.all().spliterator(), false).sorted(java.util.Comparator.comparing(PlanItem::id)).toList();
+        var c = plans.categories();
+        assertEquals("Task\nLoose\n", lines(all.arrange(day, PlanService.GroupBy.NOTHING, c), 0));
+        assertEquals("Goal*\n Task\n[No goal]\n Loose\n", lines(all.arrange(day, PlanService.GroupBy.GOAL, c), 0));
+        assertEquals("Project*\n Task\n[No project]\n Loose\n", lines(all.arrange(day, PlanService.GroupBy.PROJECT, c), 0));
+        assertEquals("Project\n Task\n[No project]\n Goal\n Loose\n", lines(all.arrange(every, PlanService.GroupBy.PROJECT, c), 0));
+        assertEquals("[Personal]\n Goal\n  Project\n[Personal › Health]\n Task\n[No category]\n Loose\n", lines(all.arrange(every, PlanService.GroupBy.CATEGORY, c), 0));
+        assertEquals("[Goal]\n Goal\n[Project]\n Project\n[Task]\n Task\n Loose\n", lines(all.arrange(every, PlanService.GroupBy.TYPE, c), 0));
     }
 }

@@ -39,15 +39,20 @@ final class SettingsPage {
     private final MainWindow window;
     private final TabPane root = new TabPane();
 
+    private final NewsSettings news;
+
     SettingsPage(MainWindow window) {
         this.window = window;
+        news = new NewsSettings(window);
         root.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
         Dialogs.attempt("The settings could not be loaded", () -> root.getTabs().addAll(
-                page("General", general()), page("Knowledge base", knowledge()), page("AI", ai()), page("News", new NewsSettings(window).content()), page("Instructions", instructions()),
+                page("General", general()), page("Knowledge base", knowledge()), page("AI", ai()), page("News", news.content()), page("Instructions", instructions()),
                 page("Plan categories", categories()), page("Output folders", outputs()), page("Backup", backup()), page("Deleted items", deleted())));
     }
 
     TabPane root() { return root; }
+
+    void newsChanged() { news.refresh(); }
 
     void select(String title) {
         root.getTabs().stream().filter(t -> t.getText().equals(title)).findFirst().ifPresent(root.getSelectionModel()::select);
@@ -154,7 +159,7 @@ final class SettingsPage {
         VBox problems = new VBox(4);
         showProblems(problems);
         window.knowledge().running().addListener((o, a, is) -> { if (!is) showProblems(problems); });
-        return new VBox(12, note("Folders that hold your study material. SuDasa reads them where they are and never changes them. "
+        return new VBox(12, note("Folders that hold your study material. You can also link folders to a single domain or topic, on its own page in Studies. SuDasa reads them where they are and never changes them. "
                 + "It can search PDF, Word, PowerPoint, web page and text files. New and changed files are picked up each time SuDasa starts."),
                 list, new HBox(8, add, remove, update), status, problems);
     }
@@ -283,14 +288,14 @@ final class SettingsPage {
         list.setOnMouseClicked(e -> { if (e.getClickCount() == 2) edit(list); });
         Button edit = button("Edit", () -> edit(list));
         edit.disableProperty().bind(list.getSelectionModel().selectedItemProperty().isNull());
-        Button add = button("Add a subject…", () -> Dialogs.ask("Subject of the new skill", "").ifPresent(name ->
+        Button add = button("Add a domain…", () -> Dialogs.ask("Domain of the new skill", "").ifPresent(name ->
                 Dialogs.attempt("The skill was not added", () -> {
                     InstructionFiles.Entry entry = window.context().instructions().addSkill(name);
                     list.getItems().setAll(window.context().instructions().list());
                     window.openInstruction(entry);
                 })));
-        return new VBox(12, note("CLAUDE.md and AGENTS.md hold general rules for the AI. Each skill says how to teach one subject, "
-                + "for example more case law and Acts for law. They go along when you ask the AI: general rules first, then the subject or platform, then the topic."),
+        return new VBox(12, note("CLAUDE.md and AGENTS.md hold general rules for the AI. Each skill says how to teach one domain, "
+                + "for example more case law and Acts for law. They go along when you ask the AI: general rules first, then the domain or platform, then the topic."),
                 list, new HBox(8, edit, add));
     }
 

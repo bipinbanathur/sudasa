@@ -37,6 +37,7 @@ import com.base13.sudasa.core.PlanItem.Period;
 import com.base13.sudasa.core.PlanItem.Status;
 import com.base13.sudasa.core.PlanService;
 import com.base13.sudasa.core.PlanService.Category;
+import com.base13.sudasa.core.PlanService.GroupBy;
 
 /** One plan view: a year, month, week or day, or everything. The chosen item's details are on the right. */
 final class PlansPage implements Page {
@@ -77,7 +78,11 @@ final class PlansPage implements Page {
     private final Label summary = new Label();
     private final ComboBox<Category> category = new ComboBox<>();
     private final ComboBox<Show> show = new ComboBox<>();
+    private final ComboBox<PlanItem.Type> type = new ComboBox<>();
+    private final ComboBox<GroupBy> group = new ComboBox<>();
     private final TextField quick = new TextField();
+    /** Lines that only hold others: headings, and goals or projects from another plan. */
+    private final Set<Long> grouped = new HashSet<>();
     private final Set<Long> collapsed = new HashSet<>();
     private final PlanDetail detail;
     private PlanService.Snapshot all;
@@ -103,21 +108,33 @@ final class PlansPage implements Page {
         show.setValue(Show.EVERYTHING);
         category.getItems().setAll(ANY);
         category.setValue(ANY);
+        group.getItems().setAll(GroupBy.values());
+        Dialogs.attempt("The view could not be read", () -> group.setValue(window.context().settings().planGroups()));
+        group.valueProperty().addListener((o, a, b) -> {
+            if (refreshing) return;
+            Dialogs.attempt("The view was not remembered", () -> window.context().settings().planGroups(group.getValue()));
+            refresh();
+        });
         show.setOnAction(e -> refresh());
         category.setOnAction(e -> refresh());
-        top.getChildren().addAll(heading, space, category, show);
+        top.getChildren().addAll(heading, space);
+        HBox views = new HBox(8, new Label("View"), group, category, show);
+        views.setAlignment(Pos.CENTER_LEFT);
 
         quick.setPromptText(switch (period) {
-            case null -> "Add an item without a date, then press Enter";
-            case YEAR -> "Add a goal for this year, then press Enter";
-            case MONTH -> "Add something for this month, then press Enter";
-            case WEEK -> "Add a task for this week, then press Enter";
-            case DAY -> "Add a task for this day, then press Enter";
+            case null -> "What is it? It gets no date until you set one";
+            case YEAR -> "What is it? It ends when the year ends";
+            case MONTH -> "What is it? It ends when the month ends";
+            case WEEK -> "What is it? It ends when the week ends";
+            case DAY -> "What is it? It ends when the day ends";
         });
+        type.getItems().setAll(PlanItem.Type.values());
+        type.setValue(period == null ? PlanItem.Type.TASK : period.usualType());
         quick.setOnAction(e -> add());
         HBox.setHgrow(quick, Priority.ALWAYS);
-        HBox adding = new HBox(8, quick, button("Add", this::add));
-        VBox header = new VBox(10, top, adding, summary);
+        HBox adding = new HBox(8, new Label("New"), type, quick, button("Add", this::add));
+        adding.setAlignment(Pos.CENTER_LEFT);
+        VBox header = new VBox(10, top, adding, views, summary);
         header.setPadding(new Insets(14, 16, 10, 16));
         root.setTop(header);
 
@@ -132,7 +149,7 @@ final class PlansPage implements Page {
     PlanDetail detail() { return detail; }
     TextField quick() { return quick; }
     String summary() { return summary.getText(); }
-    String title() { return period == null ? "All plans" : period + " plan"; }
+    String title() { return period == null ? "All plans" : period.plan() + " plan"; }
 
     /** Stores text still being typed. False when it was refused. */
     @Override public boolean save() { return detail.save(); }
@@ -165,7 +182,7 @@ final class PlansPage implements Page {
         if (quick.getText().isBlank() || !save()) return;
         Dialogs.attempt("The item was not added", () -> {
             Long in = category.getValue() == ANY ? null : Long.valueOf(category.getValue().id());
-            PlanItem item = window.context().plans().create(quick.getText(), period == null ? Period.DAY : period, period == null ? null : day, in);
+            PlanItem item = window.context().plans().create(quick.getText(), type.getValue(), period == null ? Period.DAY : period, period == null ? null : day, in);
             quick.clear();
             if (!show.getValue().accepts(item, LocalDate.now())) show.setValue(Show.EVERYTHING);
             refresh();
@@ -221,17 +238,9 @@ final class PlansPage implements Page {
 
         List<PlanItem> ordered = shown.stream().map(all::get).sorted(PlanService.ORDER).toList();
         Map<Long, TreeItem<PlanItem>> rows = new HashMap<>();
-        for (PlanItem i : ordered) {
-            TreeItem<PlanItem> row = new TreeItem<>(i);
-            row.setExpanded(!collapsed.contains(i.id()));
-            row.expandedProperty().addListener((o, was, is) -> { if (is) collapsed.remove(i.id()); else collapsed.add(i.id()); });
-            rows.put(i.id(), row);
-        }
         TreeItem<PlanItem> top = new TreeItem<>();
-        for (PlanItem i : ordered) {
-            Long parent = all.nearestParent(i, shown);
-            (parent == null ? top : rows.get(parent)).getChildren().add(rows.get(i.id()));
-        }
+        grouped.clear();
+        for (PlanService.Row r : all.arrange(ordered, group.getValue(), categories)) place(r, top, rows);
         table.setRoot(top);
         if (before != null && rows.containsKey(before.id())) table.getSelectionModel().select(rows.get(before.id()));
 
@@ -240,16 +249,38 @@ final class PlansPage implements Page {
         long done = counted.stream().filter(i -> i.status() == Status.COMPLETED).count();
         long late = counted.stream().filter(i -> i.overdue(today)).count();
         long blocked = counted.stream().filter(i -> i.status() == Status.BLOCKED).count();
-        double average = top.getChildren().stream().map(TreeItem::getValue).filter(i -> i.status() != Status.CANCELLED)
+        double average = counted.stream().filter(i -> all.nearestParent(i, shown) == null)
                 .mapToInt(all::progress).average().orElse(0);
         summary.setText(counted.isEmpty() ? "Nothing here yet" : done + " of " + counted.size() + " completed  ·  " + Math.round(average) + "% progress"
                 + (late > 0 ? "  ·  " + late + " overdue" : "") + (blocked > 0 ? "  ·  " + blocked + " blocked" : ""));
     }
 
+    private void place(PlanService.Row r, TreeItem<PlanItem> in, Map<Long, TreeItem<PlanItem>> rows) {
+        PlanItem i = r.item() != null ? r.item() : heading(r.heading());
+        TreeItem<PlanItem> row = new TreeItem<>(i);
+        row.setExpanded(!collapsed.contains(i.id()));
+        row.expandedProperty().addListener((o, was, is) -> { if (is) collapsed.remove(i.id()); else collapsed.add(i.id()); });
+        rows.put(i.id(), row);
+        if (r.item() == null || r.context()) grouped.add(i.id());
+        in.getChildren().add(row);
+        for (PlanService.Row inside : r.rows()) place(inside, row, rows);
+    }
+
+    /** A line that is only a heading. It has a number below -1, so it is never taken for an item. */
+    private static PlanItem heading(String text) {
+        return new PlanItem(-2 - Math.abs((long) text.hashCode()), null, PlanItem.Type.TASK, Period.DAY, text, "", null, null, null, PlanItem.Priority.MEDIUM,
+                Status.NOT_STARTED, 0, false, PlanItem.Repeat.NONE, null);
+    }
+
+    private static boolean real(PlanItem i) { return i != null && i.id() > 0; }
+
     PlanItem selected() {
         TreeItem<PlanItem> row = table.getSelectionModel().getSelectedItem();
-        return row == null ? null : row.getValue();
+        return row == null || !real(row.getValue()) ? null : row.getValue();
     }
+
+    ComboBox<GroupBy> group() { return group; }
+    ComboBox<PlanItem.Type> type() { return type; }
 
     void select(long id) {
         TreeItem<PlanItem> row = find(table.getRoot(), id);
@@ -314,7 +345,7 @@ final class PlansPage implements Page {
         c.setCellFactory(v -> new TreeTableCell<>() {
             @Override protected void updateItem(PlanItem i, boolean empty) {
                 super.updateItem(i, empty);
-                setText(empty || i == null ? null : value.apply(i));
+                setText(empty || !real(i) ? null : value.apply(i));
             }
         });
         return c;
@@ -322,41 +353,43 @@ final class PlansPage implements Page {
 
     private void buildTable() {
         table.setShowRoot(false);
-        table.setPlaceholder(new Label("Nothing planned here. Type above to add something."));
+        table.setPlaceholder(new Label("Nothing planned here. Choose what to add above, name it and press Enter."));
         table.setColumnResizePolicy(TreeTableView.CONSTRAINED_RESIZE_POLICY_FLEX_NEXT_COLUMN);
         TreeTableColumn<PlanItem, PlanItem> name = column("Item", 300);
         name.setMinWidth(160);
         name.setCellFactory(v -> new NameCell());
         TreeTableColumn<PlanItem, PlanItem> progress = column("Progress", 120);
         progress.setCellFactory(v -> new ProgressCell());
-        TreeTableColumn<PlanItem, PlanItem> type = text("Type", 80, i -> i.type().toString());
+        TreeTableColumn<PlanItem, PlanItem> types = text("Type", 80, i -> i.type().toString());
         TreeTableColumn<PlanItem, PlanItem> categoryColumn = text("Category", 130,
                 i -> i.categoryId() == null ? "" : categoryNames.getOrDefault(i.categoryId(), ""));
         TreeTableColumn<PlanItem, PlanItem> priority = text("Priority", 75, i -> i.priority().toString());
         // The details beside the table show these three, so the names get their room.
         split.getItems().addListener((javafx.collections.ListChangeListener<javafx.scene.Node>) c -> {
             boolean wide = split.getItems().size() == 1;
-            type.setVisible(wide);
+            types.setVisible(wide);
             categoryColumn.setVisible(wide);
             priority.setVisible(wide);
         });
-        table.getColumns().setAll(List.of(name, type, categoryColumn,
+        table.getColumns().setAll(List.of(name, types, categoryColumn,
                 text("Status", 105, i -> i.status().toString()), priority,
-                text("Due", 110, i -> i.due() == null ? "" : DATE.format(i.due())), progress));
+                text("End date", 110, i -> i.due() == null ? "" : DATE.format(i.due())), progress));
         table.setTreeColumn(name);
         table.setRowFactory(v -> new TreeTableRow<>() {
             @Override protected void updateItem(PlanItem i, boolean empty) {
                 super.updateItem(i, empty);
-                getStyleClass().removeAll("overdue", "closed");
+                getStyleClass().removeAll("overdue", "closed", "group");
                 setContextMenu(null);
                 if (empty || i == null) return;
+                if (grouped.contains(i.id())) getStyleClass().add("group");
+                if (!real(i)) return;
                 if (i.overdue(LocalDate.now())) getStyleClass().add("overdue");
                 if (!i.status().open()) getStyleClass().add("closed");
                 setContextMenu(menu(i));
             }
         });
         table.getSelectionModel().selectedItemProperty().addListener((o, was, now) -> {
-            if (!refreshing) showDetail(now == null ? null : now.getValue());
+            if (!refreshing) showDetail(selected());
         });
         table.setOnKeyPressed(e -> {
             if (e.getCode() == KeyCode.DELETE && selected() != null) detail.delete(selected());
@@ -366,10 +399,11 @@ final class PlansPage implements Page {
     private ContextMenu menu(PlanItem item) {
         ContextMenu menu = new ContextMenu();
         LocalDate today = LocalDate.now();
+        Period in = item.period();
+        String name = in.toString().toLowerCase(java.util.Locale.ROOT);
         menu.getItems().addAll(entry("Add inside…", () -> detail.addInside(item, this::select)), new SeparatorMenuItem(),
-                entry("Due today", () -> change(item, item.rescheduled(today))),
-                entry("Due tomorrow", () -> change(item, item.rescheduled(today.plusDays(1)))),
-                entry("Due in a week", () -> change(item, item.rescheduled(today.plusWeeks(1)))), new SeparatorMenuItem(),
+                entry(in == Period.DAY ? "Plan for today" : "Plan for this " + name, () -> change(item, item.plannedFor(in, today))),
+                entry(in == Period.DAY ? "Plan for tomorrow" : "Plan for next " + name, () -> change(item, item.plannedFor(in, in.move(today, 1)))), new SeparatorMenuItem(),
                 entry("Move into…", () -> detail.move(item)), entry("Delete…", () -> detail.delete(item)));
         return menu;
     }
@@ -394,7 +428,7 @@ final class PlansPage implements Page {
         @Override protected void updateItem(PlanItem i, boolean empty) {
             super.updateItem(i, empty);
             setText(empty || i == null ? null : i.title());
-            setGraphic(empty || i == null ? null : done);
+            setGraphic(empty || !real(i) ? null : done);
             if (!empty && i != null) done.setSelected(i.status() == Status.COMPLETED);
         }
     }
@@ -411,8 +445,8 @@ final class PlansPage implements Page {
 
         @Override protected void updateItem(PlanItem i, boolean empty) {
             super.updateItem(i, empty);
-            setGraphic(empty || i == null ? null : box);
-            if (empty || i == null) return;
+            setGraphic(empty || !real(i) ? null : box);
+            if (empty || !real(i)) return;
             int percent = all.progress(i);
             bar.setProgress(percent / 100.0);
             figure.setText(percent + "%");

@@ -77,7 +77,7 @@ class NewsTest {
                 <?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>Blog</title><entry><title type="html">A &amp;amp; B</title>
                 <link rel="self" href="https://example.com/self"/><link href="/a"/><updated>2026-12-31T10:00:00+05:30</updated>
                 <author><name>Asha</name></author><summary>Short</summary></entry></feed>""");
-        assertEquals(new Feed("Blog", List.of(new Feed.Item("A & B", "https://example.com/a", "Short", "Asha", Instant.parse("2026-12-31T04:30:00Z")))), atom);
+        assertEquals(new Feed("Blog", List.of(new Feed.Item("A & B", "https://example.com/a", "Short", "Asha", Instant.parse("2026-12-31T04:30:00Z"), "", ""))), atom);
         Feed rdf = feed("""
                 <rdf:RDF xmlns:rdf="x" xmlns:dc="y"><channel><title>R</title></channel><item><title>मुख्य समाचार</title><link>https://example.com/h</link>
                 <dc:date>2026-12-31T10:00:00Z</dc:date></item><item><title>Bad link</title><link>javascript:alert(1)</link></item></rdf:RDF>""");
@@ -181,5 +181,57 @@ class NewsTest {
         Node top = app.workspace().all().stream().filter(n -> NewsService.ALL.equals(n.view())).findFirst().orElseThrow();
         assertEquals(NewsService.TOPIC, app.workspace().createFolder(top, "Economy").view());
         assertTrue(news.words(topic("Law & Governance")).contains("Supreme Court"));
+    }
+
+    @Test void topicsAndPlacesAreFollowedByTheirWords() throws Exception {
+        pages.put("/one", rss("One", "New metro line opens in Kochi", "Cricket final today"));
+        news.addSource(address + "/one", "", null);
+        Node kerala = news.addTopic("Kerala", true, "Kochi, Thrissur");
+        Node cricket = news.addTopic("Cricket", false, "");
+        assertTrue(news.place(kerala) && !news.place(cricket));
+        assertThrows(IllegalArgumentException.class, () -> news.addTopic(" kerala ", true, ""));
+        var stories = news.stories(null, Duration.ofDays(1));
+        var matches = news.matches(stories);
+        assertEquals(2, matches.size());
+        assertEquals(List.of("Kochi"), matches.get(news.stories(kerala, Duration.ofDays(1)).getFirst().lead().storyId()).getFirst().words());
+        assertEquals("https://www.bing.com/news/search?q=%22Kochi%22+OR+%22Thrissur%22&format=rss&setmkt=en-IN", news.searchAddress(kerala));
+    }
+
+    @Test void aSearchFeedNamesTheRealPublisher() throws Exception {
+        var item = feed("<rss xmlns:News='x'><channel><title>Bing</title><item><title>T</title><link>http://www.bing.com/news/apiclick.aspx?ref=F&amp;url=https%3a%2f%2fpaper.example%2fa%3fid%3d1&amp;c=2</link>"
+                + "<News:Source>The Paper</News:Source></item></channel></rss>").items().getFirst();
+        assertEquals("https://paper.example/a?id=1", item.url());
+        assertEquals("The Paper", item.publisher());
+    }
+
+    static final String LONG = "The bridge was closed on Monday after engineers found cracks in two of its pillars, the city said in a statement to reporters. ";
+
+    @Test void wholeReportsAreReadAndExplained() throws Exception {
+        pages.put("/one", rss("One", "City closes old bridge after cracks found", "Old city bridge reopened for festival").replace("https://example.com", address));
+        pages.put("/One0", "<html><body><nav><p>" + LONG + "</p></nav><div class='story'><h1>City</h1><p>" + LONG + "</p><p>" + LONG.replace("Monday", "Friday") + "</p>"
+                + "<p><a href='/x'>Read also: another story that is long enough to count as text</a></p><script>bad()</script><p>Buses [take] another way.</p></div></body></html>");
+        news.addSource(address + "/one", "", null);
+        var story = news.stories(null, Duration.ofDays(1)).stream().filter(s -> s.lead().title().startsWith("City")).findFirst().orElseThrow();
+        news.readInFull(story, false);
+        var full = news.story(story.lead().storyId()).orElseThrow();
+        assertEquals("", full.lead().fullNote());
+        assertTrue(full.lead().full().contains("Friday") && !full.lead().full().contains("Read also") && !full.lead().full().contains("bad()"), full.lead().full());
+        assertTrue(NewsService.asMarkdown(full).contains("\\[take\\]"));
+        assertEquals(1, news.search("pillars", 5).size());
+        var request = news.explain(full, AiChoice.CLAUDE);
+        assertTrue(request.message().contains("Friday"));
+        assertTrue(request.message().contains("may be related"));
+        assertFalse(request.instructions().contains("search the web"));
+        assertTrue(news.explainInChat(full, AiChoice.OFF).instructions().contains("search the web"));
+    }
+
+    @Test void pagesForSubscribersAreNotUnlocked() {
+        String data = "<script type='application/ld+json'>{\"@graph\":[{\"@type\":\"NewsArticle\",\"isAccessibleForFree\":%s,\"articleBody\":\"" + LONG.repeat(6).strip() + "\"}]}</script>";
+        String page = "<html><head>%s</head><body><article><p>" + LONG + "</p><p>" + LONG.replace("Monday", "Friday") + "</p></article></body></html>";
+        var open = PageReader.read(org.jsoup.Jsoup.parse(page.formatted(data.formatted("true"))));
+        var closed = PageReader.read(org.jsoup.Jsoup.parse(page.formatted(data.formatted("false"))));
+        assertTrue(!open.partly() && open.text().length() > 600);
+        assertTrue(closed.partly() && closed.text().length() < 300 && closed.text().contains("Friday"));
+        assertNull(PageReader.read(org.jsoup.Jsoup.parse("<p>Too short</p>")));
     }
 }

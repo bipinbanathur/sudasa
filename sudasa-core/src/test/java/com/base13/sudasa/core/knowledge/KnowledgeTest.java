@@ -73,15 +73,15 @@ class KnowledgeTest {
         assertEquals(7, update().added());
         assertEquals(List.of(), kb.problems());
 
-        assertEquals("Evidence Act.pdf, page 2", kb.search("confession", null, 5).getFirst().source());
-        assertEquals(2, kb.search("hearsay admissible", null, 9).size());
-        assertEquals("s.docx, “Exceptions”", kb.search("dying declaration", null, 9).stream()
+        assertEquals("Evidence Act.pdf, page 2", kb.search("confession", List.of(), 5).getFirst().source());
+        assertEquals(2, kb.search("hearsay admissible", List.of(), 9).size());
+        assertEquals("s.docx, “Exceptions”", kb.search("dying declaration", List.of(), 9).stream()
                 .filter(p -> p.file().endsWith("s.docx")).findFirst().orElseThrow().source());
-        assertEquals("s.pptx, slide 2", kb.search("luxury goods", null, 5).getFirst().source());
-        assertEquals("Damages", kb.search("remoteness", null, 5).getFirst().heading());
-        assertTrue(kb.search("café liability", null, 5).getFirst().text().contains("’"));
-        assertEquals("Consideration is essential.", kb.search("consideration", null, 5).getFirst().text());
-        assertTrue(kb.search("secretword", null, 5).isEmpty());
+        assertEquals("s.pptx, slide 2", kb.search("luxury goods", List.of(), 5).getFirst().source());
+        assertEquals("Damages", kb.search("remoteness", List.of(), 5).getFirst().heading());
+        assertTrue(kb.search("café liability", List.of(), 5).getFirst().text().contains("’"));
+        assertEquals("Consideration is essential.", kb.search("consideration", List.of(), 5).getFirst().text());
+        assertTrue(kb.search("secretword", List.of(), 5).isEmpty());
     }
 
     @Test void findsWordFormsHindiAndNaturalQuestions() throws Exception {
@@ -89,11 +89,11 @@ class KnowledgeTest {
         Files.writeString(law.resolve("b.txt"), "संविधान की मूल संरचना को बदला नहीं जा सकता।");
         Files.writeString(law.resolve("c.txt"), "The parliament building has a library.");
         update();
-        var hits = kb.search("What is the amendment power of Parliament?", null, 5);
+        var hits = kb.search("What is the amendment power of Parliament?", List.of(), 5);
         assertTrue(hits.getFirst().file().endsWith("a.txt"));
-        assertEquals(1, kb.search("मूल संरचना", null, 5).size());
-        assertTrue(kb.search("\"quoted* (odd) AND NEAR:", null, 5).isEmpty());
-        assertTrue(kb.search("?!", null, 5).isEmpty());
+        assertEquals(1, kb.search("मूल संरचना", List.of(), 5).size());
+        assertTrue(kb.search("\"quoted* (odd) AND NEAR:", List.of(), 5).isEmpty());
+        assertTrue(kb.search("?!", List.of(), 5).isEmpty());
     }
 
     @Test void updatesOnlyWhatChanged() throws Exception {
@@ -106,8 +106,8 @@ class KnowledgeTest {
         var s = update();
         assertEquals(1, s.updated());
         assertEquals(1, s.removed());
-        assertEquals(1, kb.search("laches", null, 5).size());
-        assertTrue(kb.search("easement", null, 5).isEmpty());
+        assertEquals(1, kb.search("laches", List.of(), 5).size());
+        assertTrue(kb.search("easement", List.of(), 5).isEmpty());
         assertEquals(new KnowledgeBase.Totals(1, 1), kb.totals());
     }
 
@@ -117,9 +117,9 @@ class KnowledgeTest {
         Path away = temp.resolve("away");
         Files.move(temp.resolve("kb"), away);
         assertEquals(List.of(temp.resolve("kb")), update().missingFolders());
-        assertEquals(1, kb.search("estoppel", null, 5).size());
+        assertEquals(1, kb.search("estoppel", List.of(), 5).size());
         kb.update(List.of(), (d, t, f) -> { });
-        assertTrue(kb.search("estoppel", null, 5).isEmpty());
+        assertTrue(kb.search("estoppel", List.of(), 5).isEmpty());
     }
 
     @Test void problemFilesAreReportedAndDoNotStopTheRest() throws Exception {
@@ -133,7 +133,7 @@ class KnowledgeTest {
         assertEquals(4, kb.problems().size());
         assertTrue(kb.problems().stream().anyMatch(p -> p.reason().contains("password")));
         assertTrue(kb.problems().stream().anyMatch(p -> p.reason().contains("scan")));
-        assertEquals(1, kb.search("estoppel", null, 5).size());
+        assertEquals(1, kb.search("estoppel", List.of(), 5).size());
     }
 
     @Test void searchCanBeLimitedToAFolder() throws Exception {
@@ -141,8 +141,8 @@ class KnowledgeTest {
         Path eco = Files.createDirectories(temp.resolve("kb/Law and Economics/Unit 1/Deep"));
         Files.writeString(eco.resolve("b.txt"), "market price");
         update();
-        assertEquals(1, kb.search("market", law, 5).size());
-        assertEquals(2, kb.search("market", null, 5).size());
+        assertEquals(1, kb.search("market", List.of(law), 5).size());
+        assertEquals(2, kb.search("market", List.of(), 5).size());
         assertEquals(List.of(temp.resolve("kb"), law, temp.resolve("kb/Law and Economics"), temp.resolve("kb/Law and Economics/Unit 1")),
                 kb.folders(List.of(temp.resolve("kb"))));
     }

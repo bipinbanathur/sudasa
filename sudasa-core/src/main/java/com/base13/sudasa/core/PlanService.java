@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -29,6 +30,16 @@ public final class PlanService {
     }
     public record Entry(long id, String text, Instant at) { }
     public record Hit(PlanItem item, String excerpt) { }
+    public enum GroupBy {
+        NOTHING("In order"), CATEGORY("By category"), GOAL("By goal"), PROJECT("By project"), TYPE("By type"), STATUS("By status"), PRIORITY("By priority");
+        private final String label;
+        GroupBy(String label) { this.label = label; }
+        @Override public String toString() { return label; }
+    }
+    /** One line: an item, or only a heading. {@code context} marks an item shown because of what is inside it. */
+    public record Row(PlanItem item, String heading, boolean context, List<Row> rows) {
+        static Row heading(String text) { return new Row(null, text, false, new ArrayList<>()); }
+    }
 
     /** All items at one moment, with the calculations that need the whole set. */
     public static final class Snapshot {
@@ -62,10 +73,17 @@ public final class PlanService {
             return children(item.id()).stream().filter(c -> c.status() != Status.CANCELLED).mapToDouble(this::exact).average().orElse(0);
         }
 
+        /** The item's dates, or those of the closest dated item above it. Null when there are none. */
+        private PlanItem dated(PlanItem item) {
+            PlanItem i = item;
+            while (i != null && i.start() == null && i.due() == null) i = i.parentId() == null ? null : items.get(i.parentId());
+            return i;
+        }
+
         /**
-         * What a year, month, week or day view shows: items planned for that period, and items due in it that are at
-         * most one level more detailed, so a year isn't filled with daily tasks. Items inside a shown item come along.
-         * The view that holds today also shows what is overdue at its own level or broader.
+         * What a daily, weekly, monthly or yearly plan shows: only items that belong to that kind of plan and overlap the
+         * chosen day, week, month or year. The one that holds today also shows its own overdue items.
+         * An item without dates inside a dated one counts for the whole time of that one.
          */
         public Set<Long> inPeriod(Period period, LocalDate day, LocalDate today) {
             LocalDate first = period.first(day);
@@ -73,21 +91,70 @@ public final class PlanService {
             boolean current = !today.isBefore(first) && !today.isAfter(last);
             Set<Long> shown = new HashSet<>();
             for (PlanItem i : items.values()) {
-                LocalDate from = i.start() != null ? i.start() : i.due();
-                LocalDate to = i.due() != null ? i.due() : i.start();
-                if (from == null) continue;
-                boolean own = i.period() == period && !from.isAfter(last) && !to.isBefore(first);
-                boolean due = i.due() != null && i.period().ordinal() <= period.ordinal() + 1
-                        && !i.due().isBefore(first) && !i.due().isAfter(last);
-                boolean late = current && i.overdue(today) && i.period().ordinal() <= period.ordinal();
-                if (own || due || late) addWithChildren(i, shown);
+                if (i.period() != period) continue;
+                PlanItem d = dated(i);
+                if (d == null) continue;
+                LocalDate from = d.start() != null ? d.start() : d.due();
+                LocalDate to = d.due() != null ? d.due() : d.start();
+                if (!from.isAfter(last) && !to.isBefore(first) || current && i.overdue(today)) shown.add(i.id());
             }
             return shown;
         }
 
-        private void addWithChildren(PlanItem item, Set<Long> into) {
-            if (into.add(item.id())) children(item.id()).forEach(c -> addWithChildren(c, into));
-            else children(item.id()).stream().filter(c -> !into.contains(c.id())).forEach(c -> addWithChildren(c, into));
+        /** The closest item of a type at or above this one, or null. */
+        private PlanItem closest(PlanItem item, Type type) {
+            PlanItem i = item;
+            while (i != null && i.type() != type) i = i.parentId() == null ? null : items.get(i.parentId());
+            return i;
+        }
+
+        /**
+         * Lays out the items in groups. An item stays inside the item above it when both are in the same group.
+         * Goals and projects that hold shown items appear as headings even if they belong to another plan.
+         */
+        public List<Row> arrange(List<PlanItem> shown, GroupBy by, List<Category> categories) {
+            Type type = by == GroupBy.GOAL ? Type.GOAL : by == GroupBy.PROJECT ? Type.PROJECT : null;
+            Map<Long, Row> rows = new LinkedHashMap<>();
+            for (PlanItem i : shown) rows.put(i.id(), new Row(i, null, false, new ArrayList<>()));
+            if (type != null) {
+                for (PlanItem i : shown) {
+                    PlanItem top = closest(i, type);
+                    if (top != null) rows.computeIfAbsent(top.id(), k -> new Row(top, null, true, new ArrayList<>()));
+                }
+            }
+            List<Row> result = new ArrayList<>();
+            Map<String, Row> headings = new HashMap<>();
+            if (by == GroupBy.NOTHING || type != null) {
+                for (Row r : rows.values()) {
+                    boolean top = type != null && r.item().type() == type;
+                    Long parent = nearestParent(r.item(), top ? rows.values().stream().filter(x -> x.item().type() == type).map(x -> x.item().id()).collect(java.util.stream.Collectors.toSet()) : rows.keySet());
+                    if (parent != null) rows.get(parent).rows().add(r);
+                    else if (type == null || top) result.add(r);
+                    else headings.computeIfAbsent("No " + type.toString().toLowerCase(Locale.ROOT), Row::heading).rows().add(r);
+                }
+                result.addAll(headings.values());
+                return result;
+            }
+            java.util.function.Function<PlanItem, String> group = switch (by) {
+                case CATEGORY -> i -> categories.stream().filter(c -> i.categoryId() != null && c.id() == i.categoryId()).map(Category::path).findFirst().orElse("No category");
+                case TYPE -> i -> i.type().toString();
+                case STATUS -> i -> i.status().toString();
+                default -> i -> i.priority() + " priority";
+            };
+            List<String> order = new ArrayList<>();
+            categories.forEach(c -> order.add(c.path()));
+            order.add("No category");
+            for (Type t : Type.values()) order.add(t.toString());
+            for (Status s : Status.values()) order.add(s.toString());
+            for (Priority p : Priority.values()) order.add(p + " priority");
+            for (Row r : rows.values()) {
+                Long parent = nearestParent(r.item(), rows.keySet());
+                String name = group.apply(r.item());
+                if (parent != null && group.apply(items.get(parent)).equals(name)) rows.get(parent).rows().add(r);
+                else headings.computeIfAbsent(name, Row::heading).rows().add(r);
+            }
+            headings.values().stream().sorted(Comparator.comparingInt(r -> order.indexOf(r.heading()))).forEach(result::add);
+            return result;
         }
 
         /** The closest item above this one that is in the set, or null. */
@@ -124,16 +191,24 @@ public final class PlanService {
     }
 
     /** Adds an item planned for the whole of the period that holds {@code day}, or without dates when day is null. */
-    public PlanItem create(String title, Period period, LocalDate day, Long categoryId) throws SQLException {
+    public PlanItem create(String title, Type type, Period period, LocalDate day, Long categoryId) throws SQLException {
         LocalDate from = day == null ? null : period.first(day);
         LocalDate to = day == null ? null : period.last(day);
-        return insert(null, period.usualType(), period, title, categoryId, from, to);
+        return insert(null, type, period, title, categoryId, from, to);
     }
 
-    /** Adds an item inside another. It takes the category, and has no dates until the user sets them. */
+    public PlanItem create(String title, Period period, LocalDate day, Long categoryId) throws SQLException {
+        return create(title, period.usualType(), period, day, categoryId);
+    }
+
+    /** Adds an item inside another, in the plan for the period that holds {@code day}. It takes the category. */
+    public PlanItem createInside(PlanItem parent, String title, Type type, Period period, LocalDate day) throws SQLException {
+        return insert(parent.id(), type, period, title, parent.categoryId(), day == null ? null : period.first(day), day == null ? null : period.last(day));
+    }
+
+    /** Adds what is usual inside an item, in the same plan as that item and for the same time. */
     public PlanItem createInside(PlanItem parent, String title) throws SQLException {
-        Period period = Period.values()[Math.min(parent.period().ordinal() + 1, Period.DAY.ordinal())];
-        return insert(parent.id(), parent.type().child(), period, title, parent.categoryId(), null, null);
+        return insert(parent.id(), parent.type().child(), parent.period(), title, parent.categoryId(), parent.start(), parent.due());
     }
 
     private PlanItem insert(Long parent, Type type, Period period, String title, Long category, LocalDate from, LocalDate to) throws SQLException {
@@ -180,6 +255,7 @@ public final class PlanService {
             logChange(old.id(), "Due date", old.due(), changed.due());
             logChange(old.id(), "Priority", old.priority(), changed.priority());
             logChange(old.id(), "Type", old.type(), changed.type());
+            logChange(old.id(), "Plan", old.period().plan(), changed.period().plan());
             logChange(old.id(), "Repeat", old.repeat(), changed.repeat());
             logChange(old.id(), "Category", categoryPath(old.categoryId()), categoryPath(changed.categoryId()));
             if (!old.description().equals(changed.description())) log(old.id(), "Description changed");

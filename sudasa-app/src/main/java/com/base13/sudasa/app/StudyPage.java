@@ -28,6 +28,8 @@ import javafx.scene.control.MenuItem;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.SplitPane;
 import javafx.scene.control.TextArea;
+import javafx.scene.control.ToggleButton;
+import javafx.scene.control.ToggleGroup;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
 import javafx.scene.input.KeyCode;
@@ -37,9 +39,9 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
+import javafx.stage.DirectoryChooser;
 import javafx.util.Duration;
 import com.base13.sudasa.core.Node;
-import com.base13.sudasa.core.Settings;
 import com.base13.sudasa.core.Settings.AiChoice;
 import com.base13.sudasa.core.ai.AiReply;
 import com.base13.sudasa.core.ai.AiRequest;
@@ -72,6 +74,14 @@ final class StudyPage implements Page {
     private final Button ask = new Button();
     private final Button stop = button("Stop", this::stop);
     private final Hyperlink setUp = new Hyperlink();
+    private final Label level = new Label();
+    private final MenuButton add = menu("Add inside");
+    private final MenuButton folders = menu("Folders");
+    private final ToggleButton read = new ToggleButton("Read");
+    private final ToggleButton questions = new ToggleButton("Questions and answers");
+    private final StudyReader reader;
+    private final VBox head;
+    private final SplitPane answers;
     private final Label cost = new Label();
     private final Label found = new Label("Write a question, then find it in your documents.");
     private final VBox passages = new VBox(12);
@@ -94,8 +104,24 @@ final class StudyPage implements Page {
         answer = new Preview(window.context().paths().documents(), window::openLink);
 
         title.getStyleClass().add("title-3");
-        HBox top = new HBox(8, title, space(), button("Teaching instructions", this::openInstructions));
-        top.setAlignment(Pos.CENTER_LEFT);
+        level.getStyleClass().addAll("text-small", "text-muted");
+        reader = new StudyReader(window, (text, parts) -> learn(text, () -> parts));
+        ToggleGroup views = new ToggleGroup();
+        for (ToggleButton b : List.of(read, questions)) {
+            b.setToggleGroup(views);
+            b.setMinWidth(Region.USE_PREF_SIZE);
+            b.setOnAction(e -> view(b == read));
+        }
+        read.getStyleClass().add("left-pill");
+        questions.getStyleClass().add("right-pill");
+        Button learn = button("Learn with AI…", () -> learn(lesson(), this::lessonPassages));
+        learn.getStyleClass().add("accent");
+        learn.disableProperty().bind(window.ai().running());
+        HBox names = new HBox(8, title, level, space());
+        names.setAlignment(Pos.BASELINE_LEFT);
+        FlowPane tools = row(new HBox(read, questions), learn, menu("Learn in my own chat", item("Copy the lesson request for Claude or ChatGPT", () -> window.ai().copy(() -> request(lesson(), lessonPassages()))),
+                item("Paste the answer", () -> window.ai().paste(() -> request(lesson(), lessonPassages()), (text, by) -> learned(topic, lesson(), lessonPassagesOrNone(), text, by)))),
+                add, folders, button("Teaching instructions", this::openInstructions));
 
         question.setPromptText("What do you want to study?  (Ctrl+Enter finds it in your documents)");
         question.setWrapText(true);
@@ -112,9 +138,6 @@ final class StudyPage implements Page {
         mode.setValue(StudyMode.TEACHER);
         mode.valueProperty().addListener((o, a, b) -> estimate.playFromStart());
         place.setMaxWidth(260);
-        place.valueProperty().addListener((o, a, b) -> {
-            if (!filling && b != null) Dialogs.attempt("The folder was not remembered", () -> window.context().studies().folder(this.topic, b.path()));
-        });
         earlier.setOnAction(e -> estimate.playFromStart());
         estimate.setOnFinished(e -> updateAsking());
 
@@ -130,8 +153,10 @@ final class StudyPage implements Page {
                 menu("Use my own chat", item("Copy everything for Claude or ChatGPT", this::copyRequest), item("Paste the answer", this::pasteAnswer)),
                 menu("More", item("See what is sent", this::showRequest), earlier));
         running(false);
-        VBox head = new VBox(10, top, question, finding, teaching, cost);
-        head.setPadding(new Insets(16, 20, 12, 20));
+        VBox top = new VBox(10, names, tools);
+        top.setPadding(new Insets(16, 20, 12, 20));
+        head = new VBox(10, question, finding, teaching, cost);
+        head.setPadding(new Insets(0, 20, 12, 20));
 
         found.getStyleClass().add("text-muted");
         found.setWrapText(true);
@@ -156,10 +181,102 @@ final class StudyPage implements Page {
         right.setTop(answerActions);
         SplitPane split = new SplitPane(left, right);
         split.setDividerPositions(0.45);
-        root.setTop(head);
-        root.setCenter(split);
+        answers = split;
+        root.setTop(new VBox(top, head));
         showWelcome();
+        view(true);
     }
+
+    /** Shows the folders and documents, or the questions. */
+    void view(boolean reading) {
+        (reading ? read : questions).setSelected(true);
+        head.setVisible(!reading);
+        head.setManaged(!reading);
+        root.setCenter(reading ? reader.root() : answers);
+    }
+
+    private interface Passages { List<Passage> find() throws Exception; }
+
+    private String lesson() {
+        try {
+            return studies().lesson(topic);
+        } catch (java.sql.SQLException e) {
+            return "Teach me " + topic.title() + ".";
+        }
+    }
+
+    /** What the user's own documents say on the topic, to go along with the request for a lesson. */
+    private List<Passage> lessonPassages() throws Exception {
+        return window.context().knowledge().search(topic.title(), studies().scope(topic), 8);
+    }
+
+    private List<Passage> lessonPassagesOrNone() {
+        try {
+            return lessonPassages();
+        } catch (Exception e) {
+            return List.of();
+        }
+    }
+
+    private AiRequest request(String text, List<Passage> parts) throws Exception {
+        return studies().request(topic, StudyMode.EXPERT, text, parts, List.of(), window.context().settings().aiChoice());
+    }
+
+    /** Asks for a lesson, after the user has seen what goes along and what it costs. */
+    private void learn(String text, Passages from) {
+        Node where = topic;
+        Dialogs.attempt("Nothing was sent", () -> {
+            List<Passage> parts = from.find();
+            window.ai().ask(parts.isEmpty() ? "The name of the topic" : "The name of the topic, " + (parts.size() == 1 ? "1 passage" : parts.size() + " passages") + " from your documents",
+                    () -> request(text, parts), (answer, by) -> learned(where, text, parts, answer, by));
+        });
+    }
+
+    void learned(Node where, String text, List<Passage> parts, String answer, String by) {
+        Dialogs.attempt("The lesson was not kept", () -> {
+            Entry entry = studies().addAnswered(where, StudyMode.EXPERT, text, answer, StudyService.sources(parts), by);
+            show(entry);
+            refresh();
+            window.status("The lesson is kept in this topic");
+        });
+    }
+
+    private void chooseFolder() {
+        DirectoryChooser chooser = new DirectoryChooser();
+        chooser.setTitle("Link a folder to " + topic.title());
+        Dialogs.attempt("The folder was not linked", () -> {
+            List<Path> known = window.context().studyFolders();
+            if (!known.isEmpty() && Files.isDirectory(known.getFirst())) chooser.setInitialDirectory(known.getFirst().toFile());
+            java.io.File chosen = chooser.showDialog(root.getScene().getWindow());
+            if (chosen != null) link(chosen.toPath());
+        });
+    }
+
+    void link(Path folder) throws Exception {
+        studies().link(topic, folder.toString());
+        refresh();
+        window.knowledge().start();
+        window.status("Linked. SuDasa only reads this folder.");
+    }
+
+    private void fillMenus() throws Exception {
+        StudyService.Level here = studies().level(topic);
+        level.setText(here == null ? "" : here.toString());
+        add.getItems().clear();
+        for (StudyService.Level l : here == null ? List.of(StudyService.Level.DOMAIN) : here.inside()) add.getItems().add(item(l + "…", () -> window.addStudy(topic, l)));
+        add.setText(here == null ? "Add" : "Add inside");
+        folders.getItems().setAll(item("Link a folder…", this::chooseFolder));
+        for (Path p : studies().folders(topic)) {
+            folders.getItems().add(item("Unlink " + p, () -> {
+                if (Dialogs.attempt("The folder was not unlinked", () -> studies().unlink(topic, p))) {
+                    refresh();
+                    window.knowledge().start();
+                }
+            }));
+        }
+    }
+
+    StudyReader reader() { return reader; }
 
     BorderPane root() { return root; }
     Node topic() { return topic; }
@@ -169,7 +286,10 @@ final class StudyPage implements Page {
     Preview answer() { return answer; }
     Map<Passage, CheckBox> boxes() { return boxes; }
 
-    @Override public void style(boolean dark, int fontSize) { answer.style(dark, fontSize); }
+    @Override public void style(boolean dark, int fontSize) {
+        answer.style(dark, fontSize);
+        reader.preview().style(dark, fontSize);
+    }
 
     @Override public void refresh() {
         Dialogs.attempt("The topic could not be loaded", () -> {
@@ -181,6 +301,8 @@ final class StudyPage implements Page {
             title.setTooltip(new javafx.scene.control.Tooltip(above.isEmpty() ? topic.title() : above + " › " + topic.title()));
             filling = true;
             try {
+                fillMenus();
+                reader.refresh(topic);
                 fillPlaces();
                 fillPast();
             } finally {
@@ -191,19 +313,17 @@ final class StudyPage implements Page {
     }
 
     private void fillPlaces() throws Exception {
-        List<Settings.KnowledgeFolder> folders = window.context().settings().knowledgeFolders();
-        List<Path> roots = folders.stream().map(f -> Path.of(f.path())).toList();
-        List<Place> places = new ArrayList<>(List.of(new Place("", "all study folders")));
-        for (Path p : window.context().knowledge().folders(roots)) {
-            Path top = roots.stream().filter(p::startsWith).findFirst().orElse(p);
-            String name = String.valueOf(top.getFileName() == null ? top : top.getFileName());
-            String inside = top.relativize(p).toString();
-            places.add(new Place(p.toString(), inside.isEmpty() ? name : name + " › " + inside.replace(java.io.File.separator, " › ")));
+        List<Path> scope = studies().scope(topic);
+        List<Place> places = new ArrayList<>();
+        if (!scope.isEmpty()) places.add(new Place("", "the folders of this topic"));
+        places.add(new Place("*", "all study folders"));
+        for (Path p : window.context().knowledge().folders(scope.isEmpty() ? window.context().studyFolders() : scope)) {
+            places.add(new Place(p.toString(), (p.getParent() == null || p.getParent().getFileName() == null ? "" : p.getParent().getFileName() + " › ") + p.getFileName()));
         }
-        String chosen = window.context().studies().folder(topic);
+        Place before = place.getValue();
         place.getItems().setAll(places);
-        place.setValue(places.stream().filter(p -> p.path().equals(chosen)).findFirst().orElse(places.getFirst()));
-        if (folders.isEmpty()) found.setText("Add your study folders in Settings, under Knowledge base, to search them here.");
+        place.setValue(places.stream().filter(p -> before != null && p.path().equals(before.path())).findFirst().orElse(places.getFirst()));
+        if (window.context().studyFolders().isEmpty()) found.setText("Link a folder to this topic with Folders, or add your study folders in Settings, to search them here.");
     }
 
     private void fillPast() throws Exception {
@@ -222,9 +342,16 @@ final class StudyPage implements Page {
             return;
         }
         KnowledgeBase knowledge = window.context().knowledge();
-        Path folder = place.getValue() == null || place.getValue().path().isEmpty() ? null : Path.of(place.getValue().path());
+        view(false);
+        List<Path> in;
+        try {
+            in = place.getValue() == null || place.getValue().path().isEmpty() ? studies().scope(topic) : place.getValue().path().equals("*") ? List.of() : List.of(Path.of(place.getValue().path()));
+        } catch (java.sql.SQLException e) {
+            Dialogs.error("The search did not finish", e);
+            return;
+        }
         Task<List<Passage>> task = new Task<>() {
-            @Override protected List<Passage> call() throws Exception { return knowledge.search(text, folder, FOUND); }
+            @Override protected List<Passage> call() throws Exception { return knowledge.search(text, in, FOUND); }
         };
         task.setOnSucceeded(e -> showPassages(task.getValue()));
         task.setOnFailed(e -> Dialogs.error("The search did not finish", task.getException()));
@@ -269,7 +396,7 @@ final class StudyPage implements Page {
     }
 
     /** PDFs end every printed line with a line break; joined, the text reads better. */
-    private static String flowing(Passage p) { return p.text().replaceAll("(?<![.:;?!।])\\R", " "); }
+    static String flowing(Passage p) { return p.text().replaceAll("(?<![.:;?!।])\\R", " "); }
 
     private static String shortened(String text) { return text.length() <= SHORT ? text : text.substring(0, text.lastIndexOf(' ', SHORT) > 0 ? text.lastIndexOf(' ', SHORT) : SHORT) + " …"; }
 
@@ -456,6 +583,7 @@ final class StudyPage implements Page {
     /** Shows a question from this topic. An open one also goes back into the question box. */
     void show(Entry entry) {
         if (asking != null) return;
+        view(false);
         shown = entry;
         answer.update(StudyService.asMarkdown(entry));
         if (entry.open()) {
@@ -490,9 +618,12 @@ final class StudyPage implements Page {
         answer.update("""
                 ### How to study here
 
-                1. Write a question and choose **Find in my documents**. This works offline and is free.
-                2. Read the passages. Untick any that don't help.
-                3. To have it explained, choose who should answer and ask. Or choose **Use my own chat** to copy everything into Claude or ChatGPT and paste the answer back.
+                1. Under **Read**, go through the folders of this topic. Link them with **Folders**.
+                2. Write a question and choose **Find in my documents**. This works offline and is free.
+                3. Read the passages. Untick any that don't help.
+                4. To have it explained, choose who should answer and ask. Or choose **Use my own chat** to copy everything into Claude or ChatGPT and paste the answer back.
+
+                **Learn with AI** gives a full lesson on the topic, like an expert teacher: what, why, who, when, where and how.
 
                 Answers stay in this topic. **Save as note** turns one into a document you can edit.
                 """);

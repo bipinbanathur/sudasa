@@ -216,6 +216,27 @@ class WindowTest {
         shot("plans-year");
 
         // Notes open as a document in the tree.
+        plans.createInside(goal, "Mock tests in January", PlanItem.Type.PROJECT, PlanItem.Period.MONTH, today);
+        fx(() -> { year.refresh(); return null; });
+        assertTrue(year.summary().startsWith("1 of 5 completed"), year.summary());
+        PlansPage month = fx(() -> window.openPlans("plans.month"));
+        fx(() -> { month.group().setValue(com.base13.sudasa.core.PlanService.GroupBy.GOAL); return null; });
+        assertEquals("Pass the LLB entrance", fx(() -> month.table().getRoot().getChildren().getFirst().getValue().title()));
+        assertTrue(month.summary().startsWith("0 of 1 completed"), month.summary());
+        PlanItem quickProject = fx(() -> {
+            month.type().setValue(PlanItem.Type.PROJECT);
+            month.quick().setText("Kitchen repair");
+            month.quick().fireEvent(new javafx.event.ActionEvent());
+            return month.selected();
+        });
+        assertEquals(PlanItem.Type.PROJECT, quickProject.type());
+        assertEquals(today.withDayOfMonth(today.lengthOfMonth()), quickProject.due());
+        shot("plans-month-by-goal");
+        fx(() -> { month.group().setValue(com.base13.sudasa.core.PlanService.GroupBy.CATEGORY); return null; });
+        assertEquals("No category", fx(() -> month.table().getRoot().getChildren().getFirst().getValue().title()));
+        fx(() -> { month.table().getSelectionModel().select(0); return null; });
+        assertNull(fx(month::selected));
+        fx(() -> { month.group().setValue(com.base13.sudasa.core.PlanService.GroupBy.NOTHING); window.openPlans("plans.year"); return null; });
         fx(() -> { year.detail().openNotes(); return null; });
         assertEquals("Pass the LLB entrance", fx(() -> window.tabs().getSelectionModel().getSelectedItem().getText()));
 
@@ -263,6 +284,25 @@ class WindowTest {
         shot("settings-knowledge");
 
         StudyPage page = fx(() -> { window.show(node("Law")); return window.openStudy(node("Law")); });
+        // Reading in the linked folder needs no AI.
+        fx(() -> { page.link(temp.resolve("Law notes").resolve("Constitution")); return null; });
+        await("folder", () -> page.reader().tree().getRoot().getChildren().getFirst().getChildren().size() == 3);
+        await("indexed again", () -> !window.knowledge().running().get());
+        fx(() -> { page.reader().show(folder.resolve("Contracts.txt")); return null; });
+        await("document text", () -> webText(page.reader().preview()).contains("offer becomes a promise"));
+        fx(() -> { page.reader().show(folder.resolve("Broken.pdf")); return null; });
+        await("problem", () -> webText(page.reader().preview()).contains("could not be read"));
+        fx(() -> { page.reader().show(folder.resolve("Basic structure.md")); return null; });
+        await("markdown", () -> webText(page.reader().preview()).contains("thirteen judges"));
+        Node sub = app.studies().add(node("Law"), com.base13.sudasa.core.study.StudyService.Level.SUBDOMAIN, "Constitutional law");
+        Node topic = app.studies().add(sub, com.base13.sudasa.core.study.StudyService.Level.TOPIC, "Basic structure");
+        fx(() -> { page.refresh(); return null; });
+        shot("study-read");
+        StudyPage lesson = fx(() -> { window.show(topic); return window.openStudy(topic); });
+        fx(() -> { lesson.learned(topic, app.studies().lesson(topic), List.of(), "## What it is\n\nA limit on amendment.", "test-model"); return null; });
+        await("lesson", () -> text(lesson).contains("A limit on amendment"));
+        shot("study-lesson");
+        fx(() -> { window.show(node("Law")); window.openStudy(node("Law")); return null; });
         fx(() -> { page.question().setText("What is the basic structure doctrine?"); page.find(); return null; });
         await("passages", () -> page.boxes().size() == 2);
         assertTrue(fx(() -> page.askButton().isDisabled()));
@@ -316,7 +356,7 @@ class WindowTest {
         app.studies().addOpen(node("Economics"), com.base13.sudasa.core.study.StudyMode.EXAMINER, "What moves the repo rate?");
         fx(() -> { window.open(node("Questions")); return null; });
         shot("study-open-questions");
-        fx(() -> { window.open(node("Subjects")); return null; });
+        fx(() -> { window.open(node("Domains")); return null; });
         shot("study-subjects");
         fx(() -> { window.runSearch("minerva mills"); return null; });
         await("found in folders", () -> window.status().equals("1 result"));
@@ -336,12 +376,20 @@ class WindowTest {
 
     @Test void newsToAFinishedPost() throws Exception {
         var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/page", x -> {
+            byte[] body = ("<html><body><nav>Menu</nav><article><p>The Supreme Court held on Friday that the police need a court order before they ask a phone company for records. "
+                    + "The bench of three judges agreed.</p><p>The case began when a journalist found that two years of call records had been copied without any order.</p>"
+                    + "<p>The government has three months to change its rules, the court said.</p></article></body></html>").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            x.sendResponseHeaders(200, body.length);
+            try (x) { x.getResponseBody().write(body); }
+        });
         server.createContext("/", x -> {
+            String local = "http://127.0.0.1:" + x.getLocalAddress().getPort() + "/page/";
             boolean one = x.getRequestURI().getPath().equals("/one");
             byte[] body = ("<rss version=\"2.0\"><channel><title>" + (one ? "The Daily" : "The Courier") + "</title>"
-                    + (one ? item("Supreme Court rules on privacy of phone records", "https://daily.example/1", "The Supreme Court held that police need a court order.")
-                            + item("Monsoon reaches Kerala early", "https://daily.example/2", "Rain came a week before the usual date.")
-                            : item("Supreme Court rules on privacy of phone records, police need order", "https://courier.example/9", "A bench of three judges gave the ruling."))
+                    + (one ? item("Supreme Court rules on privacy of phone records", local + "1", "The Supreme Court held that police need a court order.")
+                            + item("Monsoon reaches Kerala early", local + "2", "Rain came a week before the usual date.")
+                            : item("Supreme Court rules on privacy of phone records, police need order", local + "9", "A bench of three judges gave the ruling."))
                     + "</channel></rss>").getBytes(java.nio.charset.StandardCharsets.UTF_8);
             x.sendResponseHeaders(200, body.length);
             try (x) { x.getResponseBody().write(body); }
@@ -358,6 +406,10 @@ class WindowTest {
             await("news", () -> !window.news().running().get() && page.list().getItems().size() == 2);
             fx(() -> { page.list().getSelectionModel().select(page.list().getItems().stream().filter(s -> s.articles().size() == 2).findFirst().orElseThrow()); return null; });
             await("story shown", () -> webText(page.preview()).contains("three judges"));
+            await("whole report", () -> webText(page.preview()).contains("two years of call records"));
+            app.news().addTopic("Phone privacy", false, "phone records, call records");
+            app.news().addTopic("Kerala", true, "Kochi, monsoon");
+            fx(() -> { window.tree().refresh(); page.refresh(); return null; });
             fx(() -> { page.tags().setText("privacy"); page.note().setText("Useful for the LLB"); return page.save(); });
             assertEquals("privacy", app.news().search("privacy", 5).getFirst().lead().tags());
             shot("news-story");

@@ -13,6 +13,12 @@ import javafx.beans.property.ReadOnlyBooleanWrapper;
 import javafx.beans.property.ReadOnlyStringProperty;
 import javafx.beans.property.ReadOnlyStringWrapper;
 import javafx.concurrent.Task;
+import javafx.scene.control.ButtonType;
+import javafx.scene.control.CheckBox;
+import javafx.scene.control.Dialog;
+import javafx.scene.control.Label;
+import javafx.scene.control.TextField;
+import javafx.scene.layout.VBox;
 import com.base13.sudasa.core.Node;
 import com.base13.sudasa.core.Settings.NewsTiming;
 import com.base13.sudasa.core.news.NewsService;
@@ -87,6 +93,61 @@ final class NewsUpdates {
         });
         running.set(true);
         window.start("news", task);
+    }
+
+    /** Asks what to follow and adds it. */
+    void follow(boolean asPlace) {
+        TextField name = new TextField();
+        name.setPrefColumnCount(30);
+        name.setPromptText(asPlace ? "Such as Kerala or Japan" : "Such as Taxation or Cricket");
+        CheckBox place = new CheckBox("This is a place");
+        place.setSelected(asPlace);
+        TextField words = new TextField();
+        words.setPromptText(asPlace ? "Such as Kochi, Thrissur, Malayalam" : "Such as GST, income tax, customs duty");
+        CheckBox bing = new CheckBox("Also look for it on Bing News, for reports from many publishers");
+        Label note = new Label("Without this, SuDasa looks in the sources you added. With it, Microsoft's Bing News gets these words each time news is collected.");
+        note.setWrapText(true);
+        note.setMaxWidth(460);
+        note.getStyleClass().addAll("text-small", "text-muted");
+        VBox box = new VBox(10, new Label("Name"), name, place, new Label("Tags that belong to it, separated by commas. Without any, its name is looked for."), words, bing, note);
+        Dialog<ButtonType> dialog = new Dialog<>();
+        dialog.setTitle("SuDasa");
+        dialog.setHeaderText(asPlace ? "Follow a place" : "Follow a topic");
+        dialog.getDialogPane().setContent(box);
+        dialog.getDialogPane().getButtonTypes().setAll(ButtonType.OK, ButtonType.CANCEL);
+        javafx.application.Platform.runLater(name::requestFocus);
+        if (dialog.showAndWait().filter(ButtonType.OK::equals).isEmpty()) return;
+        Dialogs.attempt("It was not added", () -> {
+            Node made = window.context().news().addTopic(name.getText(), place.isSelected(), words.getText());
+            window.tree().refresh();
+            if (bing.isSelected()) search(made);
+            else window.newsChanged();
+            window.status("You now follow " + made.title());
+        });
+    }
+
+    /** Adds a Bing News search for a topic as one of its sources. Only after the user chose it. */
+    void search(Node topic) {
+        NewsService news = window.context().news();
+        Dialogs.attempt("The search was not added", () -> {
+            String address = news.searchAddress(topic);
+            Task<Void> task = new Task<>() {
+                @Override protected Void call() throws Exception {
+                    news.addSource(address, "Bing News: " + topic.title(), topic.id());
+                    return null;
+                }
+            };
+            task.setOnSucceeded(e -> {
+                window.status("Bing News is now a source for " + topic.title());
+                window.newsChanged();
+            });
+            task.setOnFailed(e -> {
+                window.newsChanged();
+                Dialogs.error("Bing News was not added", task.getException());
+            });
+            window.status("Asking Bing News…");
+            window.start("news-search", task);
+        });
     }
 
     private void finished(String message) {

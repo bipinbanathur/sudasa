@@ -3,6 +3,7 @@ package com.base13.sudasa.core;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.temporal.TemporalAdjusters;
+import java.util.List;
 
 /**
  * A goal, project, milestone, task or subtask. Dates are calendar days in the user's own time zone.
@@ -49,9 +50,12 @@ public record PlanItem(long id, Long parentId, Type type, Period period, String 
 
     /** Which plan an item belongs to, from broad to detailed. */
     public enum Period {
-        YEAR("Year"), MONTH("Month"), WEEK("Week"), DAY("Day");
+        YEAR("Year", "Yearly"), MONTH("Month", "Monthly"), WEEK("Week", "Weekly"), DAY("Day", "Daily");
         private final String label;
-        Period(String label) { this.label = label; }
+        private final String plan;
+        Period(String label, String plan) { this.label = label; this.plan = plan; }
+        /** Such as "Monthly". */
+        public String plan() { return plan; }
         @Override public String toString() { return label; }
 
         public LocalDate first(LocalDate day) {
@@ -62,6 +66,9 @@ public record PlanItem(long id, Long parentId, Type type, Period period, String 
                 case DAY -> day;
             };
         }
+
+        /** The order in which plans are listed. */
+        public static List<Period> listed() { return List.of(DAY, WEEK, MONTH, YEAR); }
 
         public LocalDate last(LocalDate day) { return move(first(day), 1).minusDays(1); }
 
@@ -93,10 +100,9 @@ public record PlanItem(long id, Long parentId, Type type, Period period, String 
     public PlanItem withFromChildren(boolean v) { return new PlanItem(id, parentId, type, period, title, description, categoryId, start, due, priority, status, percent, v, repeat, notesNode); }
     public PlanItem withRepeat(Repeat v) { return new PlanItem(id, parentId, type, period, title, description, categoryId, start, due, priority, status, percent, fromChildren, v, notesNode); }
 
-    /** Plans the item for one day, keeping its length. */
-    public PlanItem rescheduled(LocalDate newDue) {
-        LocalDate from = start == null || due == null ? start
-                : newDue.minusDays(java.time.temporal.ChronoUnit.DAYS.between(start, due));
-        return withDates(from != null && from.isAfter(newDue) ? newDue : from, newDue);
-    }
+    /** Puts the item in the plan for the day, week, month or year that holds {@code day}. It ends when that period ends. */
+    public PlanItem plannedFor(Period in, LocalDate day) { return withPeriod(in).withDates(in.first(day), in.last(day)); }
+
+    /** A new start takes the end of its day, week, month or year along. The end can still be changed afterwards. */
+    public PlanItem startingOn(LocalDate day) { return withDates(day, day == null ? due : period.last(day)); }
 }

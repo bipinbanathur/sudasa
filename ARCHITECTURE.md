@@ -12,7 +12,9 @@ Decisions:
 - **Documents are ordinary Markdown files**; the database holds only their place in the tree. Files can be edited elsewhere, and a save never overwrites an outside edit without keeping it.
 - **Built-in activities** are listed in `ModuleRegistry`. Adding one there puts it in the tree.
 - **Built-in pages** open from tree items through `node.view`, such as `plans.year`, so a renamed item still works.
-- **What a plan view shows** is decided only in `PlanService.Snapshot.inPeriod`.
+- **What a plan view shows** is decided only in `PlanService.Snapshot.inPeriod`: a view shows only plans of its own period. `Snapshot.arrange` groups them by category, goal, project and so on.
+- **Domains, sub-domains, topics and sub-topics** are ordinary tree folders with a level in `study_topic`. Their linked folders are in `study_folder`; `StudyService.scope` decides which apply, and `AppContext.studyFolders` lists all that are indexed.
+- **Reading in Studies uses no AI.** `StudyReader` shows folders and the indexed text. Only "Learn with AI" and "Ask the teacher" go through `AiService`.
 - **Schema changes** are appended to `Database.MIGRATIONS`. Released entries never change.
 - **The preview is closed off**: raw HTML is shown as text, and the page can't run scripts or load from the internet.
 - **JavaFX stays level with the newest Java.** Java 26 dropped `jdk.jsobject`, which JavaFX 21 took from the JDK; newer JavaFX brings its own.
@@ -20,6 +22,8 @@ Decisions:
 - **The study index is separate** (`index/knowledge.db`), is left out of backups and can be rebuilt at any time from the user's folders, which are only read.
 - **`AiService` is the only way to a model.** It is off at first, sends nothing until the user asks, keeps the monthly limit and records use. `StudyService.request` builds exactly what is sent, and passages from documents are marked as material, not instructions.
 - **News is collected only from sources the user added**, at the time chosen in Settings. Reports on the same story are grouped by rules, not AI, and unsaved reports are removed after 30 days.
+- **A story is read in full** from the publisher's own page by `PageReader` when the user opens it, if Settings allows it. It never takes text that the publisher marks as for subscribers only; the reason is shown instead.
+- **Topics and places are matched by the user's words** (`NewsService.matches`), not AI. Bing News is added for a topic only after the user agrees, because it receives those words.
 - **A post is a document with a row in `post`.** `PostType` holds the limits and templates, and `PostService.finish` writes new files to the output folder without replacing any. There is no code that publishes.
 - **Keys** are encrypted by Windows for the signed-in user (`Secrets`), and never go into the database, backups or logs.
 - **Long work starts through `MainWindow.start`**, so it can be stopped before the data is closed or replaced.
