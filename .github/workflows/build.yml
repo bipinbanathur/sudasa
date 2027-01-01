@@ -1,0 +1,45 @@
+name: Build
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+      - name: Test, including the window
+        shell: pwsh
+        run: mvn -B -ntp install "-Dsudasa.ui.tests=true" "-Dsudasa.ui.shots=$env:GITHUB_WORKSPACE\shots"
+      - name: Package
+        shell: pwsh
+        run: ./packaging/package.ps1
+      - name: Start the packaged app
+        shell: pwsh
+        run: |
+          $env:SUDASA_HOME = "$env:RUNNER_TEMP\sudasa-check"
+          $app = Start-Process dist\SuDasa\SuDasa.exe -PassThru
+          Start-Sleep 20
+          if ($app.HasExited) { throw "SuDasa closed by itself with code $($app.ExitCode)" }
+          $titles = (Get-Process SuDasa).MainWindowTitle
+          Get-Content "$env:SUDASA_HOME\logs\*.log"
+          Stop-Process -Name SuDasa
+          if ($titles -notcontains 'SuDasa') { throw "The window did not open: $titles" }
+          if (Select-String -Path "$env:SUDASA_HOME\logs\*.log" -Pattern 'SEVERE' -Quiet) { throw 'SuDasa logged an error' }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: SuDasa-windows
+          path: dist
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshots
+          path: shots
+          if-no-files-found: ignore
