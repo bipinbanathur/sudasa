@@ -535,7 +535,13 @@ class WindowTest {
             await("second website", () -> page.shown().surface().address.get().endsWith("/two") && "popup blocked".equals(page.shown().surface().title.get()));
             assertFalse(asked.contains("/popup"));
             if (System.getProperty("os.name").startsWith("Windows")) {
-                assertInstanceOf(EdgeSurface.class, fx(() -> page.shown().surface()));
+                EdgeSurface edge = assertInstanceOf(EdgeSurface.class, fx(() -> page.shown().surface()));
+                Object websites = fx(() -> window.tabs().getSelectionModel().getSelectedItem());
+                await("website on the screen", edge::onScreen);
+                fx(() -> { window.openHome(); return null; });
+                await("website hidden behind another tab", () -> !edge.onScreen());
+                fx(() -> { window.tabs().getSelectionModel().select((javafx.scene.control.Tab) websites); return null; });
+                await("website back", edge::onScreen);
                 for (String never : List.of("/advert", "/late", "/film.mp4", "/song.mp3", "/pagead/show.js")) assertFalse(asked.contains(never), never);
             }
             assertTrue(browsed.isEmpty());

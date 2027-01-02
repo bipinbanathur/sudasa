@@ -18,24 +18,6 @@ jobs:
       - name: Test, including the window
         shell: pwsh
         run: mvn -B -ntp install "-Dsudasa.ui.tests=true" "-Dsudasa.ui.shots=$env:GITHUB_WORKSPACE\shots"
-      - name: Look at the website (temporary)
-        if: always()
-        shell: pwsh
-        run: |
-          Get-ChildItem sudasa-app/target/surefire-reports/*.txt | ForEach-Object { $t = (Get-Content $_ -Raw); "::notice::REPORT " + $t.Substring(0, [Math]::Min(3500, $t.Length)).Replace("`r","").Replace("`n","%0A") }
-          $x = Select-String -Path sudasa-app/target/surefire-reports/*.xml -Pattern 'Edge|WebView|browser event|0x8' -Context 0,4 | Select-Object -First 12 | Out-String -Width 250
-          "::notice::LOG " + $x.Replace("`r","").Replace("`n","%0A")
-          if (Test-Path shots/news-browser-screen.png) {
-            Add-Type -AssemblyName System.Drawing
-            $i = [System.Drawing.Image]::FromFile("$PWD/shots/news-browser-screen.png")
-            $b = New-Object System.Drawing.Bitmap $i, ([int]($i.Width * 0.62)), ([int]($i.Height * 0.62))
-            $c = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq 'image/jpeg'
-            $q = New-Object System.Drawing.Imaging.EncoderParameters 1
-            $q.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), 40L
-            $b.Save("$PWD/shots/x.jpg", $c, $q)
-            $s = [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD/shots/x.jpg"))
-            for ($k = 0; $k * 3800 -lt $s.Length -and $k -lt 7; $k++) { "::notice::IMG$k of $($s.Length) " + $s.Substring($k * 3800, [Math]::Min(3800, $s.Length - $k * 3800)) }
-          }
       - name: Package
         shell: pwsh
         run: ./packaging/package.ps1

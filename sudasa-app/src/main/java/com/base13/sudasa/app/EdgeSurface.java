@@ -375,6 +375,9 @@ final class EdgeSurface extends WebSurface {
         call(controller, 4, shown ? 1 : 0);
     }
 
+    /** True if the website is on the screen now. */
+    boolean onScreen() { return controller != null && is(controller, 3); }
+
     @Override void load(String address) {
         wanted = address;
         if (view != null) call(view, 5, address);
