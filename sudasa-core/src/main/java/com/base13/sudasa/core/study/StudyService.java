@@ -245,6 +245,38 @@ public final class StudyService {
         return db.query("SELECT " + COLUMNS + " FROM study_entry WHERE node_id = ? ORDER BY id DESC", StudyService::map, topic.id());
     }
 
+    /** What was asked in this topic and in everything inside it, newest first. */
+    public List<Entry> entriesInside(Node topic) throws SQLException {
+        List<Entry> found = new ArrayList<>();
+        for (Node n : inside(topic, workspace.all(), new ArrayList<>(List.of(topic)))) if (!n.isDocument()) found.addAll(entries(n));
+        found.sort(java.util.Comparator.comparingLong(Entry::id).reversed());
+        return found;
+    }
+
+    /** The notes in this topic and in everything inside it. */
+    public List<Node> notes(Node topic) throws SQLException { return inside(topic, workspace.all(), new ArrayList<>()).stream().filter(Node::isDocument).toList(); }
+
+    private static List<Node> inside(Node folder, List<Node> all, List<Node> into) {
+        for (Node n : all) {
+            if (n.parentId() == null || n.parentId() != folder.id()) continue;
+            into.add(n);
+            inside(n, all, into);
+        }
+        return into;
+    }
+
+    /** The domain or topic that a document belongs to, or the Learning activity. Null for a document from elsewhere. */
+    public Node topicOf(Node document) throws SQLException {
+        java.util.Map<Long, Node> all = new java.util.HashMap<>();
+        workspace.all().forEach(n -> all.put(n.id(), n));
+        for (Node n = document; n.parentId() != null; ) {
+            n = all.get(n.parentId());
+            if (n == null) return null;
+            if (TOPIC.equals(n.view())) return n;
+        }
+        return null;
+    }
+
     /** Open questions in every topic that still exists. */
     public List<Entry> openQuestions() throws SQLException {
         return db.query("SELECT e.id, e.node_id, e.mode, e.question, e.answer, e.sources, e.answered_by, e.created_at FROM study_entry e "

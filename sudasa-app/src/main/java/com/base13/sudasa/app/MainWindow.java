@@ -281,11 +281,11 @@ final class MainWindow {
         if (node.isVirtual()) openVirtual(node);
         else if (node.isDocument()) openDocument(node);
         else if (node.view() == null) openFolder(node);
-        else if (node.view().equals(PlansPage.ALL)) openDashboard(null);
+        else if (node.view().equals(PlansPage.ALL)) openDashboard(null).projects();
         else if (node.view().equals("reference.all")) openPage("reference.all", "Reference", () -> new ReferencePage(this), ReferencePage::root);
         else if (node.view().equals(com.base13.sudasa.core.study.StudyService.DOMAINS)) openSettings().select("Learning");
         else if (node.view().equals("studies.topic")) openStudy(node);
-        else if (node.view().startsWith("studies.")) openStudyList(node.view());
+        else if (node.view().equals("studies.questions")) openLearning().view(false);
         else if (node.view().equals(NewsService.BRIEFS)) openBrief();
         else if (node.view().startsWith("news.")) openNews(node);
         else if (node.view().startsWith("social.")) openPosts(node);
@@ -300,8 +300,7 @@ final class MainWindow {
         else if (view.startsWith("file:")) openPath(java.nio.file.Path.of(rest));
         else if (view.startsWith("project:")) openProject(Long.parseLong(rest));
         else if (view.startsWith("projects.category:")) openDashboard(Long.valueOf(rest));
-        else if (view.equals("projects.dashboard")) openDashboard(null);
-        else if (view.equals("plans.every")) openPlans(PlansPage.ALL);
+        else if (view.equals("projects.dashboard")) openDashboard(null).projects();
         else if (view.equals(PlansPage.TASKS)) openPlans(PlansPage.TASKS);
     }
 
@@ -389,7 +388,9 @@ final class MainWindow {
         addTab(key, node.title(), page.root());
     }
 
+    /** The tasks without a project have a page of their own. What is planned for a time is on the dashboard. */
     PlansPage openPlans(String view) {
+        if (!view.equals(PlansPage.TASKS)) return openDashboard(null).plans(view);
         Tab tab = findTab(view);
         if (tab != null) {
             choose(tab);
@@ -475,17 +476,6 @@ final class MainWindow {
         return page;
     }
 
-    private void openStudyList(String view) {
-        Tab tab = findTab(view);
-        if (tab != null) {
-            choose(tab);
-            return;
-        }
-        StudyListPage page = new StudyListPage(this);
-        page.root().getProperties().put(Page.class, page);
-        addTab(view, page.title(), page.root());
-    }
-
     /** Opens one of the user's own files in the program Windows uses for it. */
     void openFile(java.nio.file.Path file) { browser.accept(file.toUri().toString()); }
 
@@ -508,7 +498,32 @@ final class MainWindow {
                 && tab.getContent().getProperties().get(Page.class) instanceof Page p ? p : null;
     }
 
+    /** The questions and notes of all domains. */
+    private StudyPage openLearning() {
+        try {
+            return openStudy(context.workspace().all().stream().filter(n -> n.parentId() == null && "studies.topic".equals(n.view())).findFirst().orElseThrow());
+        } catch (java.sql.SQLException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Notes open on the page of their project or domain. */
+    private boolean openNote(Node node) throws Exception {
+        var all = context.plans().load();
+        for (PlanItem i : all.all()) {
+            if (i.notesNode() == null || i.notesNode() != node.id() || all.project(i) == null) continue;
+            openProject(all.project(i).id()).showNotes(node);
+            return true;
+        }
+        Node topic = context.studies().topicOf(node);
+        if (topic == null) return false;
+        openStudy(topic).showNote(node);
+        return true;
+    }
+
     void openDocument(Node node) {
+        boolean[] shown = new boolean[1];
+        if (!Dialogs.attempt("The note could not be opened", () -> shown[0] = openNote(node)) || shown[0]) return;
         Tab open = findTab(node.id());
         if (open != null) {
             choose(open);

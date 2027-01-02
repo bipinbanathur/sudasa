@@ -86,6 +86,17 @@ class WindowTest {
                 Path.of(folder, name + ".png").toFile()));
     }
 
+    /** What is really on the screen. Windows draws the Edge browser itself, so a snapshot doesn't show it. */
+    void screen(String name) throws Exception {
+        String folder = System.getProperty("sudasa.ui.shots");
+        if (folder == null || !System.getProperty("os.name").startsWith("Windows")) return;
+        fx(() -> { stage.toFront(); return null; });
+        Thread.sleep(700);
+        var area = fx(() -> new java.awt.Rectangle((int) stage.getX(), (int) stage.getY(), (int) stage.getWidth(), (int) stage.getHeight()));
+        System.setProperty("java.awt.headless", "false");
+        ImageIO.write(new java.awt.Robot().createScreenCapture(area), "png", Path.of(folder, name + ".png").toFile());
+    }
+
     Node node(String title) throws Exception {
         return app.workspace().all().stream().filter(n -> n.title().equals(title)).findFirst().orElseThrow();
     }
@@ -101,7 +112,7 @@ class WindowTest {
 
     @Test void writeAutosavePreviewAndReopen() throws Exception {
         shot("home");
-        Node doc = app.workspace().createDocument(node("Law"), "Basic structure doctrine");
+        Node doc = app.workspace().createDocument(node("Blogs"), "Basic structure doctrine");
         Path file = app.workspace().documents().resolve(doc.file());
         Files.copy(getClass().getResourceAsStream("dot.png"), file.resolveSibling("dot.png"));
         fx(() -> { window.show(doc); return null; });
@@ -142,7 +153,7 @@ class WindowTest {
     }
 
     @Test void searchOpensAResultAndDeleteClosesItsTab() throws Exception {
-        Node doc = app.workspace().createDocument(node("Economics"), "Inflation");
+        Node doc = app.workspace().createDocument(node("Blogs"), "Inflation");
         app.workspace().documents().write(doc.file(), "Phillips curve");
         fx(() -> { window.runSearch("phillips"); return null; });
         await("results", () -> window.status().equals("1 result"));
@@ -173,9 +184,9 @@ class WindowTest {
     }
 
     @Test void oneTabOrMany() throws Exception {
-        Node doc = app.workspace().createDocument(node("Research Notes"), "Reading list");
+        Node doc = app.workspace().createDocument(node("Blogs"), "Reading list");
         fx(() -> { window.tree().refresh(); window.open(node("Research Notes")); window.open(node("Weekly")); return null; });
-        assertEquals(List.of("Home", "Research Notes", "Weekly plan"), titles());
+        assertEquals(List.of("Home", "Research Notes", "Dashboard"), titles());
         fx(() -> { window.open(node("Research Notes")); return null; });
         assertEquals(3, titles().size());
         shot("folder");
@@ -241,7 +252,6 @@ class WindowTest {
         fx(() -> { year.refresh(); return null; });
         shot("plans-year");
 
-        // Notes open as a document in the tree.
         plans.createInside(goal, "Mock tests in January", PlanItem.Type.PROJECT, PlanItem.Period.MONTH, today);
         fx(() -> { year.refresh(); return null; });
         assertTrue(year.summary().startsWith("1 of 5 completed"), year.summary());
@@ -264,7 +274,9 @@ class WindowTest {
         assertNull(fx(month::selected));
         fx(() -> { month.group().setValue(com.base13.sudasa.core.PlanService.GroupBy.NOTHING); window.openPlans("plans.year"); return null; });
         fx(() -> { year.detail().openNotes(); return null; });
-        assertEquals("Pass the LLB entrance", fx(() -> window.tabs().getSelectionModel().getSelectedItem().getText()));
+        assertTrue(fx(() -> window.tabs().getSelectionModel().getSelectedItem().getText()).startsWith("Pass the LLB entrance"));
+        fx(() -> { window.openDashboard(null).projects(); return null; });
+        shot("dashboard-start");
 
         PlanItem late = plans.create("Renew passport", PlanItem.Period.DAY, today.minusDays(3), 1L);
         PlanItem gym = plans.create("Walk 30 minutes", PlanItem.Period.DAY, today, 3L);
@@ -378,12 +390,13 @@ class WindowTest {
 
         Node note = app.studies().saveAsNote(node("Law"), app.studies().entries(node("Law")).getLast());
         fx(() -> { window.show(note); return null; });
-        await("note", () -> rendered().contains("test-model on this computer"));
+        assertEquals("Law", fx(() -> window.tabs().getSelectionModel().getSelectedItem().getText()));
+        await("note on the page of its domain", () -> webText(page.notes().editor().preview()).contains("test-model on this computer"));
+        assertEquals(List.of(note.id()), fx(() -> page.notes().list().getItems().stream().map(Node::id).toList()));
+        shot("study-notes");
         app.studies().addOpen(node("Economics"), com.base13.sudasa.core.study.StudyMode.EXAMINER, "What moves the repo rate?");
         fx(() -> { window.open(node("Questions")); return null; });
         shot("study-open-questions");
-        fx(() -> { window.open(node("Domains")); return null; });
-        shot("study-subjects");
         fx(() -> { window.runSearch("minerva mills"); return null; });
         await("found in folders", () -> window.status().equals("1 result"));
         app.settings().aiChoice(Settings.AiChoice.CLAUDE);
@@ -483,7 +496,8 @@ class WindowTest {
         server.createContext("/", x -> {
             asked.add(x.getRequestURI().getPath());
             byte[] body = ("""
-                    <html><body><h1>The Daily %s</h1><p>Rain came early.</p>
+                    <html><body><h1>The Daily %s</h1><p style="font-size:24px">കേരളത്തിൽ കനത്ത മഴ; സ്ത്രീകൾക്ക് മുന്നറിയിപ്പ്, ക്ഷേമ പദ്ധതി ന്യൂഡൽഹി</p><div class="ad-banner">Buy this</div>
+                    <div id="welcome-popup" style="position:fixed;left:0;top:0;right:0;bottom:0;background:#fc0">Subscribe to our newsletter</div><script src="/pagead/show.js"></script>
                     <video id="v" autoplay src="/film.mp4"></video><audio src="/song.mp3" autoplay></audio><iframe src="/advert"></iframe>
                     <a id="next" target="_blank" href="/story">Read on</a>
                     <script>
@@ -503,18 +517,27 @@ class WindowTest {
             fx(() -> { window.tree().refresh(world.id()); window.open(entry("site:" + one.id()).getValue()); return null; });
             assertEquals(java.util.Set.of("The Daily", "The Zenith"), java.util.Set.copyOf(fx(() -> inside(entry("site:" + one.id()).getParent()))));
             var page = (BrowserPage) fx(() -> window.tabs().getSelectionModel().getSelectedItem().getContent().getProperties().get(Page.class));
-            await("website", () -> "popup blocked".equals(page.shown().engine().getTitle()));
-            Thread.sleep(800);
-            assertEquals(0, fx(() -> page.shown().engine().executeScript("document.querySelectorAll('video,audio,iframe').length")));
+            await("website", () -> "popup blocked".equals(page.shown().surface().title.get()));
+            Thread.sleep(1200);
+            String count = "document.title = 'left ' + document.querySelectorAll('video,audio,iframe').length + [...document.querySelectorAll('.ad-banner,#welcome-popup')].filter(function (e) { return e.offsetWidth > 0; }).length";
+            fx(() -> { page.shown().surface().run(count); return null; });
+            await("everything that disturbs is gone", () -> "left 00".equals(page.shown().surface().title.get()));
+            screen("news-browser-screen");
             shot("news-browser");
-            fx(() -> page.shown().engine().executeScript("document.getElementById('next').click()"));
-            await("link in the same page", () -> page.shown().engine().getLocation().endsWith("/story"));
+            fx(() -> { page.shown().surface().run("window.__sudasaClean(false); " + count); return null; });
+            await("adverts shown when asked", () -> "left 02".equals(page.shown().surface().title.get()));
+            fx(() -> { page.shown().surface().run("document.getElementById('next').click()"); return null; });
+            await("link in the same page", () -> page.shown().surface().address.get().endsWith("/story"));
             fx(() -> { window.openSites(world); return null; });
             assertEquals(2, fx(() -> page.root().getTabs().size()));
             assertFalse(asked.contains("/two"), "Only the website that is looked at is loaded");
             fx(() -> { page.root().getSelectionModel().select(browserTab(page, "The Zenith")); return null; });
-            await("second website", () -> page.shown().engine().getLocation().endsWith("/two") && "popup blocked".equals(page.shown().engine().getTitle()));
+            await("second website", () -> page.shown().surface().address.get().endsWith("/two") && "popup blocked".equals(page.shown().surface().title.get()));
             assertFalse(asked.contains("/popup"));
+            if (System.getProperty("os.name").startsWith("Windows")) {
+                assertInstanceOf(EdgeSurface.class, fx(() -> page.shown().surface()));
+                for (String never : List.of("/advert", "/late", "/film.mp4", "/song.mp3", "/pagead/show.js")) assertFalse(asked.contains(never), never);
+            }
             assertTrue(browsed.isEmpty());
             app.settings().oneTab(true);
             fx(() -> { window.open(entry("site:" + one.id()).getValue()); return null; });
@@ -537,6 +560,8 @@ class WindowTest {
         PlanItem other = plans.createProject("Book a trip", "", "", null, today, null, null);
         PlanItem loose = plans.create("Pay the phone bill", PlanItem.Type.TASK, PlanItem.Period.DAY, today, null);
         fx(() -> { window.tree().refresh(); window.open(node("Projects")); return null; });
+        assertEquals(List.of("Dashboard", "Tasks"), fx(() -> inside(entry("plans.all")).subList(0, 2)));
+        for (String gone : List.of("By date", "Plan notes", "Everything")) assertFalse(fx(() -> inside(entry("plans.all"))).contains(gone), gone);
         assertEquals(List.of("Dashboard", "House repair", "Tasks"), List.of(fx(() -> inside(entry("plans.all")).getFirst()), fx(() -> entry("project:" + house.id()).getValue().title()), fx(() -> entry("plans.tasks").getValue().title())));
         assertEquals(List.of(other.title()), fx(() -> inside(entry("projects.category:0"))));
 
@@ -568,6 +593,13 @@ class WindowTest {
         shot("project-task");
         fx(() -> { page.tasks().table().getSelectionModel().clearSelection(); return null; });
         shot("project-tasks");
+
+        fx(() -> { page.tasks().select(task.id()); page.tasks().detail().openNotes(); return null; });
+        assertEquals("House repair", fx(() -> window.tabs().getSelectionModel().getSelectedItem().getText()));
+        fx(() -> { page.notes().editor().source().setText("# Plaster\n\nUse lime, not cement."); return null; });
+        assertTrue(fx(() -> page.notes().save()));
+        assertEquals(1, fx(() -> page.notes().list().getItems().size()));
+        shot("project-notes");
 
         fx(() -> { window.openPlan(sub); return null; });
         assertEquals(sub.id(), fx(() -> page.tasks().selected().id()));
@@ -607,12 +639,13 @@ class WindowTest {
         Path md = Files.writeString(folder.resolve("Notes.md"), "# Notes\r\n\r\nFirst line\r\n");
         Path html = Files.writeString(deep.resolve("Rates.html"), "<!DOCTYPE html>\n<html><head><title>Rates</title><script>document.title='ran'</script></head>\n<body class=\"x\">\n<h1>Rates</h1><p id=\"p\">Five percent</p>\n</body></html>\n");
         Files.writeString(folder.resolve("Ignored.xyz"), "no");
+        Files.writeString(folder.resolve("index.html"), "<h1>Start here</h1>");
         var category = app.reference().save(new com.base13.sudasa.core.library.ReferenceService.Category(0, "Tax law", folder));
         fx(() -> { window.tree().refresh(); window.open(node("Reference")); return null; });
         shot("reference-start");
         String top = "reference:" + category.id();
         fx(() -> { window.tree().expand(top); return null; });
-        await("files in the tree", () -> inside(entry(top)).equals(List.of("Tax", "Guide.pdf", "Notes.md")));
+        await("files in the tree", () -> inside(entry(top)).equals(List.of("index.html", "Tax", "Guide.pdf", "Notes.md")));
         fx(() -> { window.tree().expand("folder:" + folder.resolve("Tax")); return null; });
         await("folder in the folder", () -> entry("folder:" + deep) != null);
         fx(() -> { window.tree().expand("folder:" + deep); return null; });
@@ -650,6 +683,7 @@ class WindowTest {
         await("domain", () -> inside(window.tree().view().getSelectionModel().getSelectedItem()).contains("Guide.pdf"));
         assertEquals("Learning", fx(() -> window.tree().view().getSelectionModel().getSelectedItem().getParent().getValue().title()));
         fx(() -> { window.openPath(md); return null; });
+        for (String gone : List.of("Research Notes", "Questions")) assertFalse(fx(() -> inside(window.tree().view().getRoot().getChildren().stream().filter(i -> "Learning".equals(i.getValue().title())).findFirst().orElseThrow())).contains(gone), gone);
         shot("learning-tree");
         fx(() -> { window.study(law, md); return null; });
         await("study page", () -> webText(window.openStudy(law).reader().preview()).contains("Second line"));

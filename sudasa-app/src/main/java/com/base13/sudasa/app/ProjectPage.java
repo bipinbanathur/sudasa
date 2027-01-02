@@ -20,11 +20,12 @@ import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
+import com.base13.sudasa.core.Node;
 import com.base13.sudasa.core.PlanItem;
 import com.base13.sudasa.core.PlanService;
 import com.base13.sudasa.core.PlanService.Contact;
 
-/** One project: general facts, goals, contacts and tasks, each in a tab. */
+/** One project: general facts, goals, contacts, tasks and notes, each in a tab. */
 final class ProjectPage implements Page {
 
     private final MainWindow window;
@@ -36,6 +37,7 @@ final class ProjectPage implements Page {
     private final PlanDetail general;
     private final PlansPage goals;
     private final PlansPage tasks;
+    private final NotesPane notes;
     private final TableView<Contact> contacts = new TableView<>();
 
     ProjectPage(MainWindow window, long id) {
@@ -44,13 +46,25 @@ final class ProjectPage implements Page {
         general = new PlanDetail(window, this::refreshHead, () -> { }, true);
         goals = PlansPage.goals(window, id);
         tasks = PlansPage.tasks(window, id);
+        notes = new NotesPane(window, "Write project notes", new NotesPane.Source() {
+            @Override public List<Node> notes() throws Exception {
+                var all = plans().load();
+                List<Node> found = new ArrayList<>();
+                if (all.get(id) == null) return found;
+                List<PlanItem> items = new ArrayList<>(List.of(all.get(id)));
+                items.addAll(all.inProject(id));
+                for (PlanItem i : items) if (i.notesNode() != null) window.context().workspace().find(i.notesNode()).ifPresent(found::add);
+                return found;
+            }
+            @Override public Node add() throws Exception { return PlanDetail.notes(window, plans().find(id).orElseThrow()); }
+        });
         title.getStyleClass().add("title-3");
         about.getStyleClass().add("text-muted");
         HBox top = new HBox(12, title, about);
         top.setAlignment(Pos.BASELINE_LEFT);
         top.setPadding(new Insets(14, 16, 8, 16));
         tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
-        tabs.getTabs().setAll(new Tab("General", general.root()), new Tab("Goals", goals.root()), new Tab("Contacts", contacts()), new Tab("Tasks", tasks.root()));
+        tabs.getTabs().setAll(new Tab("General", general.root()), new Tab("Goals", goals.root()), new Tab("Contacts", contacts()), new Tab("Tasks", tasks.root()), new Tab("Notes", notes.root()));
         tabs.getSelectionModel().selectedIndexProperty().addListener((o, a, b) -> {
             save();
             refresh();
@@ -64,6 +78,15 @@ final class ProjectPage implements Page {
     PlanDetail general() { return general; }
     PlansPage goals() { return goals; }
     PlansPage tasks() { return tasks; }
+    NotesPane notes() { return notes; }
+
+    void showNotes(Node note) {
+        select("Notes");
+        notes.show(note);
+    }
+
+    @Override public void style(boolean dark, int fontSize) { notes.style(dark, fontSize); }
+
     TableView<Contact> people() { return contacts; }
 
     void select(String tab) { tabs.getTabs().stream().filter(t -> t.getText().equals(tab)).findFirst().ifPresent(tabs.getSelectionModel()::select); }
@@ -75,7 +98,7 @@ final class ProjectPage implements Page {
         (goal ? goals : tasks).reveal(item.id());
     }
 
-    @Override public boolean save() { return general.save() & goals.save() & tasks.save(); }
+    @Override public boolean save() { return general.save() & goals.save() & tasks.save() & notes.save(); }
 
     private PlanService plans() { return window.context().plans(); }
 
@@ -101,6 +124,7 @@ final class ProjectPage implements Page {
         });
         goals.refresh();
         tasks.refresh();
+        notes.refresh();
     }
 
     private static TableColumn<Contact, String> column(String name, double width, java.util.function.Function<Contact, String> value) {

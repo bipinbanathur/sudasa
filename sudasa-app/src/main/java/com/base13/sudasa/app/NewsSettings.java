@@ -99,7 +99,7 @@ final class NewsSettings {
                 note("Each category is listed under News in the tree, with its websites inside. The tags are for collected news only: SuDasa puts a story in a category "
                         + "when it finds one of these words, names or towns in it. Separate them with commas."),
                 new FlowPane(8, 8, button("Add category…", () -> window.news().follow(false))), topics,
-                heading("Websites"), note("Click a website in the tree to open it in SuDasa's own browser on the right. That browser blocks video, sound, pop-up windows and frames from other sites, and forgets cookies when SuDasa closes."),
+                heading("Websites"), note("Click a website in the tree to open it in SuDasa's own browser on the right. That browser hides adverts, banners and messages that cover the page, blocks video, sound and pop-up windows, and forgets cookies when SuDasa closes. If a page looks incomplete, click Adverts hidden above it to see everything."),
                 websites(),
                 heading("News collected for you"), note("This is for the daily brief and the list of stories, and separate from the websites above. SuDasa reads the public news feeds of the publishers you choose, directly from them. Like any website you visit, they can see your internet address, but nothing you keep here. Opening a story also opens its page at the publisher, unless you turn that off below. No AI is used for this."),
                 list, new FlowPane(8, 8, suggested, add, topic, rename, toggle, remove), status, when, auto, full);

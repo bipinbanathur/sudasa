@@ -4,130 +4,103 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.util.Base64;
 import java.util.function.Consumer;
-import javafx.concurrent.Worker;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressBar;
+import javafx.scene.control.ToggleButton;
 import javafx.scene.control.Tooltip;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
-import javafx.scene.web.WebEngine;
-import javafx.scene.web.WebView;
+import javafx.scene.layout.VBox;
 
 /**
- * Shows one website. New windows, video, sound, and pages inside the page (where most advertising comes from) are blocked.
+ * Shows one website. New windows, video, sound, adverts, and pages inside the page are blocked, and what covers the page is removed.
  * What a website stores on the computer is thrown away when SuDasa closes.
  */
 final class SafeBrowser {
 
-    private static final String HIDE = "data:text/css;charset=utf-8;base64," + Base64.getEncoder().encodeToString(
-            "video,audio,iframe,frame,embed,object{display:none!important}".getBytes(StandardCharsets.UTF_8));
-    private static final String BLOCK = """
-            (function () {
-              if (window.__sudasa) return;
-              window.__sudasa = true;
-              window.open = function () { return null; };
-              var media = window.HTMLMediaElement && HTMLMediaElement.prototype;
-              if (media) {
-                media.play = function () { return Promise.reject(new Error('Sound and video are turned off')); };
-                media.load = function () { };
-              }
-              try { window.AudioContext = window.webkitAudioContext = undefined; } catch (e) { }
-              var blocked = 'video,audio,iframe,frame,embed,object';
-              function drop(e) {
-                try { if (e.pause) e.pause(); } catch (x) { }
-                e.removeAttribute('src');
-                e.remove();
-              }
-              function clean(n) {
-                if (n.nodeType !== 1 && n.nodeType !== 9) return;
-                if (n.nodeType === 1 && n.matches(blocked)) { drop(n); return; }
-                n.querySelectorAll(blocked).forEach(drop);
-              }
-              new MutationObserver(function (all) { all.forEach(function (m) { m.addedNodes.forEach(clean); }); })
-                .observe(document, { childList: true, subtree: true });
-              clean(document);
-              document.addEventListener('click', function (e) {
-                var a = e.target.closest && e.target.closest('a[target]');
-                if (a) a.removeAttribute('target');
-              }, true);
-            })()""";
-
+    /** Runs in every page. */
+    private static final String CLEAN = script();
     private static File store;
 
-    private final WebView view = new WebView();
-    private final BorderPane root = new BorderPane(view);
+    private final BorderPane root = new BorderPane();
     private final Label address = new Label();
     private final Label problem = new Label();
+    private final ToggleButton hiding = new ToggleButton("Adverts hidden");
+    private final Button back = button("‹", "Back", () -> surface().back());
+    private final Button forward = button("›", "Forward", () -> surface().forward());
+    private final ProgressBar progress = new ProgressBar();
     private final String start;
-    private boolean loaded;
+    private WebSurface surface;
+    private boolean closed;
 
     SafeBrowser(String start, Consumer<String> outside) {
         this.start = start;
-        WebEngine engine = view.getEngine();
-        engine.setUserDataDirectory(store());
-        engine.setUserStyleSheetLocation(HIDE);
-        engine.setCreatePopupHandler(null);
-        engine.setOnAlert(null);
-        engine.setConfirmHandler(m -> false);
-        engine.setPromptHandler(p -> null);
-        engine.documentProperty().addListener((o, a, page) -> { if (page != null) block(); });
-        engine.locationProperty().addListener((o, a, now) -> {
-            address.setText(now == null || now.equals("about:blank") ? "" : now);
-            if (now != null && !now.isEmpty() && !now.matches("(?i)(https?:|about:).*")) javafx.application.Platform.runLater(() -> engine.load("about:blank"));
-        });
         problem.setWrapText(true);
-        problem.setVisible(false);
         problem.managedProperty().bind(problem.visibleProperty());
+        problem.setVisible(false);
         problem.setPadding(new Insets(0, 16, 8, 16));
-        Button back = button("‹", "Back", () -> engine.getHistory().go(-1));
-        Button forward = button("›", "Forward", () -> engine.getHistory().go(1));
-        engine.getHistory().currentIndexProperty().addListener((o, a, now) -> {
-            back.setDisable(now.intValue() <= 0);
-            forward.setDisable(now.intValue() >= engine.getHistory().getEntries().size() - 1);
-        });
-        back.setDisable(true);
-        forward.setDisable(true);
-        ProgressBar progress = new ProgressBar();
+        problem.setText("This page could not be opened here. Check the internet connection, or open it in your own browser.");
         progress.setPrefWidth(70);
-        progress.progressProperty().bind(engine.getLoadWorker().progressProperty());
-        progress.visibleProperty().bind(engine.getLoadWorker().runningProperty());
-        engine.getLoadWorker().stateProperty().addListener((o, a, now) -> {
-            if (now == Worker.State.SUCCEEDED) block();
-            problem.setVisible(now == Worker.State.FAILED);
-            if (now == Worker.State.FAILED) problem.setText("This page could not be opened here. Check the internet connection, or open it in your own browser.");
-        });
         address.setMinWidth(40);
         address.getStyleClass().addAll("text-small", "text-muted");
+        hiding.setSelected(true);
+        hiding.setMinWidth(Region.USE_PREF_SIZE);
+        hiding.setTooltip(new Tooltip("If something is missing on this page, click to show what was hidden"));
+        hiding.setOnAction(e -> apply());
         Region space = new Region();
         HBox.setHgrow(space, Priority.ALWAYS);
-        HBox bar = new HBox(6, back, forward, button("Reload", "Load this page again", engine::reload), button("First page", start, () -> engine.load(start)), address, space, progress,
+        HBox bar = new HBox(6, back, forward, button("Reload", "Load this page again", () -> surface().reload()), button("First page", start, () -> surface().load(start)), address, space, progress, hiding,
                 button("Open in my browser", "With video, sound and everything else", () -> outside.accept(address.getText().isEmpty() ? start : address.getText())));
         bar.setAlignment(Pos.CENTER_LEFT);
         bar.setPadding(new Insets(8, 12, 8, 12));
-        root.setTop(new javafx.scene.layout.VBox(bar, problem));
+        root.setTop(new VBox(bar, problem));
+        for (Button b : new Button[] {back, forward}) b.setDisable(true);
+        progress.setVisible(false);
     }
 
     BorderPane root() { return root; }
-    WebEngine engine() { return view.getEngine(); }
+
+    WebSurface surface() {
+        begin();
+        return surface;
+    }
+
+    private void apply() {
+        hiding.setText(hiding.isSelected() ? "Adverts hidden" : "Adverts not hidden");
+        surface().run("window.__sudasaClean && __sudasaClean(" + hiding.isSelected() + ")");
+    }
 
     /** Loads the website the first time it is shown. */
     void begin() {
-        if (loaded) return;
-        loaded = true;
-        view.getEngine().load(start);
+        if (surface != null || closed) return;
+        use(EdgeSurface.possible() ? new EdgeSurface(store(), CLEAN, () -> { if (!closed) use(new FxSurface(store(), CLEAN)); }) : new FxSurface(store(), CLEAN));
+    }
+
+    private void use(WebSurface next) {
+        surface = next;
+        root.setCenter(next.node());
+        address.textProperty().bind(next.address);
+        back.disableProperty().unbind();
+        back.disableProperty().bind(next.canGoBack.not());
+        forward.disableProperty().unbind();
+        forward.disableProperty().bind(next.canGoForward.not());
+        progress.visibleProperty().bind(next.loading);
+        problem.visibleProperty().bind(next.failed);
+        next.loading.addListener((o, was, is) -> { if (!is && !hiding.isSelected()) apply(); });
+        next.load(start);
     }
 
     /** Stops everything the page was doing. */
-    void close() { view.getEngine().load("about:blank"); }
-
-    private void block() { view.getEngine().executeScript(BLOCK); }
+    void close() {
+        closed = true;
+        if (surface != null) surface.close();
+    }
 
     private static Button button(String text, String hint, Runnable action) {
         Button b = new Button(text);
@@ -137,15 +110,30 @@ final class SafeBrowser {
         return b;
     }
 
+    private static String script() {
+        try (var in = SafeBrowser.class.getResourceAsStream("clean.js")) {
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
     private static synchronized File store() {
-        if (store == null) {
-            try {
-                store = Files.createTempDirectory("sudasa-browser-").toFile();
-            } catch (IOException e) {
-                throw new java.io.UncheckedIOException(e);
-            }
+        if (store != null) return store;
+        // The browser may still hold its files when SuDasa closes, so what was left last time goes now.
+        File[] old = new File(System.getProperty("java.io.tmpdir")).listFiles((d, n) -> n.startsWith("sudasa-browser-"));
+        if (old != null) Thread.ofVirtual().start(() -> { for (File f : old) if (!new File(f, "in-use").exists() || System.currentTimeMillis() - f.lastModified() > 7 * 24 * 3600_000L) delete(f); });
+        try {
+            store = Files.createTempDirectory("sudasa-browser-").toFile();
+            File mark = new File(store, "in-use");
+            Files.createFile(mark.toPath());
             File mine = store;
-            Runtime.getRuntime().addShutdownHook(new Thread(() -> delete(mine)));
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                mark.delete();
+                delete(mine);
+            }));
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
         }
         return store;
     }

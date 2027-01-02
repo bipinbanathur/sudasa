@@ -19,6 +19,7 @@ class LibraryTest {
         Files.writeString(temp.resolve("Acts/a.PDF"), "");
         Files.writeString(temp.resolve("Acts/b.htm"), "");
         Files.writeString(temp.resolve("Acts/c.docx"), "");
+        Files.writeString(temp.resolve("Acts/Index.html"), "");
         try (AppContext app = new AppContext(new AppPaths(temp.resolve("home")))) {
             var made = app.reference().save(new ReferenceService.Category(0, "", acts.getParent()));
             assertEquals("Acts", made.name());
@@ -27,7 +28,7 @@ class LibraryTest {
             app.reference().save(new ReferenceService.Category(made.id(), "Laws", acts.getParent()));
             assertTrue(app.indexedFolders().contains(acts.getParent()));
             assertFalse(app.studyFolders().contains(acts.getParent()));
-            assertEquals(List.of("Central", "a.PDF", "b.htm"), FileKind.list(acts.getParent()).stream().map(e -> e.path().getFileName().toString()).toList());
+            assertEquals(List.of("Index.html", "Central", "a.PDF", "b.htm"), FileKind.list(acts.getParent()).stream().map(e -> e.path().getFileName().toString()).toList());
             app.reference().remove(app.reference().categories().getFirst());
             assertTrue(app.reference().categories().isEmpty() && Files.isDirectory(acts));
         }

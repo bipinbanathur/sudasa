@@ -97,6 +97,7 @@ final class PlansPage implements Page {
     private Map<Long, String> categoryNames = Map.of();
     private final Map<Long, String> contactNames = new HashMap<>();
     private String currency = "";
+    private final javafx.scene.layout.FlowPane figures = new javafx.scene.layout.FlowPane(12, 12);
     private boolean refreshing;
 
     PlansPage(MainWindow window, String view) {
@@ -159,7 +160,7 @@ final class PlansPage implements Page {
         HBox.setHgrow(quick, Priority.ALWAYS);
         HBox adding = new HBox(8, new Label("New"), type, quick, button("Add", this::add));
         adding.setAlignment(Pos.CENTER_LEFT);
-        VBox header = project != null ? new VBox(10, adding, views, summary) : new VBox(10, top, adding, views, summary);
+        VBox header = project != null ? new VBox(10, adding, views, summary) : new VBox(10, top, figures, adding, views);
         header.setPadding(new Insets(14, 16, 10, 16));
         root.setTop(header);
 
@@ -326,6 +327,15 @@ final class PlansPage implements Page {
                 .mapToInt(all::progress).average().orElse(0);
         summary.setText(counted.isEmpty() ? "Nothing here yet" : done + " of " + counted.size() + " completed  ·  " + Math.round(average) + "% progress"
                 + (late > 0 ? "  ·  " + late + " overdue" : "") + (blocked > 0 ? "  ·  " + blocked + " blocked" : ""));
+        if (project == null) {
+            long soon = counted.stream().filter(i -> i.status().open() && i.due() != null && !i.due().isBefore(today) && !i.due().isAfter(today.plusDays(7))).count();
+            // What is inside another shown item already counts in that one.
+            List<PlanItem> outer = counted.stream().filter(i -> all.nearestParent(i, shown) == null).toList();
+            long estimated = outer.stream().map(i -> all.expense(i, false)).filter(java.util.Objects::nonNull).mapToLong(Long::longValue).sum();
+            long actual = outer.stream().map(i -> all.expense(i, true)).filter(java.util.Objects::nonNull).mapToLong(Long::longValue).sum();
+            figures.getChildren().setAll(DashboardPage.figure("Done", done + " of " + counted.size()), DashboardPage.figure("Progress", Math.round(average) + "%"), DashboardPage.figure("Overdue", String.valueOf(late)),
+                    DashboardPage.figure("Due in 7 days", String.valueOf(soon)), DashboardPage.figure("Estimated expense", Money.format(estimated, currency)), DashboardPage.figure("Actual expense", Money.format(actual, currency)));
+        }
     }
 
     private void place(PlanService.Row r, TreeItem<PlanItem> in, Map<Long, TreeItem<PlanItem>> rows) {

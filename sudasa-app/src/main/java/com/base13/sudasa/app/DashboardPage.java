@@ -2,7 +2,10 @@ package com.base13.sudasa.app;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -23,6 +26,9 @@ import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableRow;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextField;
+import javafx.scene.control.ToggleButton;
+import javafx.scene.control.ToggleGroup;
+import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
@@ -41,6 +47,8 @@ final class DashboardPage implements Page {
     /** The category for projects that have none. */
     static final long NO_CATEGORY = 0;
 
+    private static final String PROJECTS = "projects";
+
     private enum Show {
         OPEN("Open projects"), ALL("All projects"), DONE("Completed projects");
         private final String label;
@@ -52,7 +60,12 @@ final class DashboardPage implements Page {
     /** Null for all. */
     private final Long category;
     private final VBox content = new VBox(14);
-    private final ScrollPane root = new ScrollPane(content);
+    private final ScrollPane overview = new ScrollPane(content);
+    private final BorderPane root = new BorderPane(overview);
+    /** What the dashboard shows: the projects, or what is planned for a day, a week and so on. */
+    private final Map<String, ToggleButton> choices = new LinkedHashMap<>();
+    private final Map<String, PlansPage> plans = new HashMap<>();
+    private String chosen = PROJECTS;
     private final Label title = new Label();
     private final ComboBox<Show> show = new ComboBox<>();
     private final FlowPane figures = new FlowPane(12, 12);
@@ -78,11 +91,56 @@ final class DashboardPage implements Page {
         buildTable();
         content.setPadding(new Insets(16, 20, 24, 20));
         content.getChildren().setAll(top, figures, table, attention);
-        root.setFitToWidth(true);
+        overview.setFitToWidth(true);
+        if (category == null) root.setTop(chooser());
         refresh();
     }
 
-    ScrollPane root() { return root; }
+    BorderPane root() { return root; }
+
+    private HBox chooser() {
+        ToggleGroup one = new ToggleGroup();
+        HBox row = new HBox();
+        String[][] all = {{PROJECTS, "Projects"}, {"plans.day", "Daily"}, {"plans.week", "Weekly"}, {"plans.month", "Monthly"}, {"plans.year", "Yearly"}, {PlansPage.ALL, "Everything"}};
+        for (int i = 0; i < all.length; i++) {
+            String view = all[i][0];
+            ToggleButton b = new ToggleButton(all[i][1]);
+            b.setToggleGroup(one);
+            b.setMinWidth(Region.USE_PREF_SIZE);
+            b.getStyleClass().add(i == 0 ? "left-pill" : i == all.length - 1 ? "right-pill" : "center-pill");
+            b.setOnAction(e -> choose(view));
+            choices.put(view, b);
+            row.getChildren().add(b);
+        }
+        choices.get(PROJECTS).setSelected(true);
+        row.setPadding(new Insets(14, 20, 2, 20));
+        return row;
+    }
+
+    private void choose(String view) {
+        if (!save()) {
+            choices.get(chosen).setSelected(true);
+            return;
+        }
+        chosen = view;
+        choices.get(view).setSelected(true);
+        root.setCenter(view.equals(PROJECTS) ? overview : plans.computeIfAbsent(view, v -> new PlansPage(window, v)).root());
+        refresh();
+    }
+
+    /** Shows what is planned for a day, week, month or year, or everything. */
+    PlansPage plans(String view) {
+        choose(view);
+        return plans.get(view);
+    }
+
+    DashboardPage projects() {
+        if (category == null && !chosen.equals(PROJECTS)) choose(PROJECTS);
+        return this;
+    }
+
+    @Override public boolean save() { return chosen.equals(PROJECTS) || plans.get(chosen).save(); }
+
     TableView<Report> table() { return table; }
 
     private <T> TableColumn<Report, T> column(String name, double width, Function<Report, T> value) {
@@ -158,6 +216,10 @@ final class DashboardPage implements Page {
     }
 
     @Override public void refresh() {
+        if (!chosen.equals(PROJECTS)) {
+            plans.get(chosen).refresh();
+            return;
+        }
         Dialogs.attempt("The projects could not be loaded", () -> {
             PlanService plans = window.context().plans();
             LocalDate today = LocalDate.now();
@@ -193,7 +255,7 @@ final class DashboardPage implements Page {
         return all.nearestParent(project, reports.stream().map(r -> r.project().id()).collect(Collectors.toSet())) != null;
     }
 
-    private static VBox figure(String name, String value) {
+    static VBox figure(String name, String value) {
         Label figure = new Label(value);
         figure.getStyleClass().add("title-3");
         Label label = new Label(name);

@@ -19,8 +19,9 @@ public enum FileKind {
 
     public record Entry(Path path, boolean folder) { }
 
-    /** The folders in a folder, then the files that open inside SuDasa. Blocks. */
+    /** The start page of the folder if it has one, its folders, then the other files that open inside SuDasa. Blocks. */
     public static List<Entry> list(Path folder) throws IOException {
-        return KnowledgeBase.list(folder).stream().map(p -> new Entry(p, Files.isDirectory(p))).filter(e -> e.folder() || of(e.path()) != null).toList();
+        return KnowledgeBase.list(folder).stream().map(p -> new Entry(p, Files.isDirectory(p))).filter(e -> e.folder() || of(e.path()) != null)
+                .sorted(java.util.Comparator.comparing(e -> e.folder() || !e.path().getFileName().toString().matches("(?i)index\\.html?"))).toList();
     }
 }

@@ -43,6 +43,19 @@ class StudyTest {
         assertEquals("studies.topic", named("Torts").view());
     }
 
+    @Test void aDomainShowsWhatIsInItsTopics() throws Exception {
+        Node torts = app.workspace().createFolder(law, "Torts");
+        Node note = app.workspace().createDocument(torts, "Duty of care");
+        Node loose = app.workspace().createDocument(named("Research Notes"), "Reading list");
+        app.studies().addOpen(torts, StudyMode.EXAMINER, "What is duty?");
+        assertEquals(1, app.studies().entriesInside(law).size());
+        assertEquals(0, app.studies().entriesInside(named("Economics")).size());
+        assertEquals(List.of(note.id()), app.studies().notes(law).stream().map(Node::id).toList());
+        assertEquals(torts.id(), app.studies().topicOf(note).id());
+        assertEquals("Learning", app.studies().topicOf(loose).title());
+        assertNull(app.studies().topicOf(app.workspace().createDocument(named("Blogs"), "Draft")));
+    }
+
     @Test void instructionsGoFromGeneralToTopic() throws Exception {
         Node torts = app.workspace().createFolder(law, "Torts");
         Path own = app.studies().instructionsFor(torts).file();

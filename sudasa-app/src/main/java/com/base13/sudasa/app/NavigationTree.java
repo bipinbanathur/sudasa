@@ -125,12 +125,8 @@ final class NavigationTree {
         List<Node> own = inside.getOrDefault(n.id(), List.of());
         if (PlansPage.ALL.equals(n.view())) {
             addProjects(n, children);
-            TreeItem<Node> dates = item(Node.virtual(n, Node.Kind.FOLDER, "By date", "projects.dates"));
-            for (Node p : own) if (isPeriod(p)) dates.getChildren().add(stored(p, inside, sites));
-            dates.getChildren().add(item(Node.virtual(n, Node.Kind.FOLDER, "Everything", "plans.every")));
-            children.add(dates);
         }
-        for (Node c : own) if (!PlansPage.ALL.equals(n.view()) || !isPeriod(c)) children.add(stored(c, inside, sites));
+        for (Node c : own) if (!elsewhere(n, c, inside)) children.add(stored(c, inside, sites));
         if (NewsService.TOPIC.equals(n.view())) {
             for (Site s : sites.getOrDefault(n.id(), List.of())) children.add(item(Node.virtual(n, Node.Kind.DOCUMENT, s.title(), "site:" + s.id())));
         }
@@ -147,15 +143,28 @@ final class NavigationTree {
         return item;
     }
 
+    /** True for what has a place on a page, so that the tree doesn't list it too: plans by date, and the notes and questions of projects and domains. */
+    private boolean elsewhere(Node in, Node n, Map<Long, List<Node>> inside) throws Exception {
+        if (StudyService.TOPIC.equals(in.view())) return n.isDocument() || "studies.questions".equals(n.view()) || in.parentId() == null && n.view() == null && n.title().equals("Research Notes");
+        if (!PlansPage.ALL.equals(in.view())) return false;
+        if (isPeriod(n)) return true;
+        if (n.isDocument() || !n.title().equals(PlanDetail.NOTES)) return false;
+        Set<Long> used = new HashSet<>();
+        window.context().plans().load().all().forEach(i -> { if (i.notesNode() != null) used.add(i.notesNode()); });
+        // Notes whose project or task was deleted, and documents the user put there, stay in reach.
+        return inside.getOrDefault(n.id(), List.of()).stream().allMatch(d -> used.contains(d.id()));
+    }
+
     private static boolean isPeriod(Node n) { return n.view() != null && n.view().matches("plans\\.(day|week|month|year)"); }
 
     private static String name(Path p) { return p.getFileName() == null ? p.toString() : p.getFileName().toString(); }
 
-    /** The dashboard, then the projects in their categories, then the tasks without a project. */
+    /** The dashboard, the tasks without a project, then the projects in their categories. */
     private void addProjects(Node top, List<TreeItem<Node>> into) throws Exception {
         PlanService plans = window.context().plans();
         List<PlanItem> projects = plans.load().projects().stream().sorted(java.util.Comparator.comparing(p -> !p.status().open())).toList();
         into.add(item(Node.virtual(top, Node.Kind.FOLDER, "Dashboard", "projects.dashboard")));
+        into.add(item(Node.virtual(top, Node.Kind.FOLDER, "Tasks", PlansPage.TASKS)));
         Map<Long, TreeItem<Node>> categories = new HashMap<>();
         List<PlanService.Category> all = plans.categories();
         for (PlanService.Category c : all) {
@@ -169,7 +178,6 @@ final class NavigationTree {
             categories.getOrDefault(p.categoryId() == null ? -1L : p.categoryId(), none).getChildren().add(item(Node.virtual(top, Node.Kind.DOCUMENT, p.title(), "project:" + p.id())));
         }
         if (!none.getChildren().isEmpty()) into.add(none);
-        into.add(item(Node.virtual(top, Node.Kind.FOLDER, "Tasks", PlansPage.TASKS)));
     }
 
     /** Opens and shows an entry that is not stored, such as a category of Reference. */
@@ -285,7 +293,7 @@ final class NavigationTree {
         });
     }
 
-    private void move(Node node) {
+    void move(Node node) {
         Dialogs.attempt("The item was not moved", () -> {
             List<Place> places = new ArrayList<>();
             for (Node n : workspace().all()) {
@@ -323,7 +331,7 @@ final class NavigationTree {
     /** Folders open and close in the tree. Everything else is shown on the right. */
     private void activate(TreeItem<Node> item) {
         String v = item.getValue().view();
-        if (v != null && (v.startsWith("folder:") || v.startsWith("reference:") || v.equals("projects.dates"))) item.setExpanded(!item.isExpanded());
+        if (v != null && (v.startsWith("folder:") || v.startsWith("reference:"))) item.setExpanded(!item.isExpanded());
         else window.open(item.getValue());
     }
 

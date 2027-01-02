@@ -41,6 +41,9 @@ import com.base13.sudasa.core.PlanService.Category;
 /** Everything about one plan item. Each change is saved when it is made; there is no Save button. */
 final class PlanDetail {
 
+    /** The folder in the Projects activity that holds the notes. */
+    static final String NOTES = "Plan notes";
+
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm").withZone(ZoneId.systemDefault());
     private static final Category NONE = new Category(-1, null, "", "No category");
 
@@ -426,22 +429,24 @@ final class PlanDetail {
     void openNotes() {
         if (!save()) return;
         Dialogs.attempt("The notes could not be opened", () -> {
-            var workspace = window.context().workspace();
-            Optional<Node> existing = item.notesNode() == null ? Optional.empty() : workspace.find(item.notesNode());
-            if (existing.isPresent()) {
-                window.show(existing.get());
-                return;
-            }
-            List<Node> nodes = workspace.all();
-            Node activity = nodes.stream().filter(n -> PlansPage.ALL.equals(n.view())).findFirst()
-                    .orElseThrow(() -> new IllegalArgumentException("The Projects activity was deleted. Restore it from Settings, under Deleted items."));
-            Optional<Node> folder = nodes.stream().filter(n -> !n.isDocument() && n.title().equals("Plan notes")
-                    && n.parentId() != null && n.parentId() == activity.id()).findFirst();
-            Node document = workspace.createDocument(folder.isPresent() ? folder.get() : workspace.createFolder(activity, "Plan notes"), item.title());
-            plans().setNotes(item, document);
+            Node document = notes(window, item);
             item = plans().find(item.id()).orElseThrow();
             window.show(document);
         });
+    }
+
+    /** The notes of an item. The tree doesn't list them; they are reached from the item and its project. */
+    static Node notes(MainWindow window, PlanItem item) throws Exception {
+        var workspace = window.context().workspace();
+        Optional<Node> existing = item.notesNode() == null ? Optional.empty() : workspace.find(item.notesNode());
+        if (existing.isPresent()) return existing.get();
+        List<Node> nodes = workspace.all();
+        Node activity = nodes.stream().filter(n -> PlansPage.ALL.equals(n.view())).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("The Projects activity was deleted. Restore it from Settings, under Deleted items."));
+        Optional<Node> folder = nodes.stream().filter(n -> !n.isDocument() && n.title().equals(NOTES) && n.parentId() != null && n.parentId() == activity.id()).findFirst();
+        Node document = workspace.createDocument(folder.isPresent() ? folder.get() : workspace.createFolder(activity, NOTES), item.title());
+        window.context().plans().setNotes(item, document);
+        return document;
     }
 
     private static Button button(String text, Runnable action) {

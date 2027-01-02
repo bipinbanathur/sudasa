@@ -77,7 +77,9 @@ final class StudyPage implements Page {
     private final Label level = new Label();
     private final MenuButton folders = menu("Folders");
     private final ToggleButton read = new ToggleButton("Read");
-    private final ToggleButton questions = new ToggleButton("Questions and answers");
+    private final ToggleButton questions = new ToggleButton("Questions");
+    private final ToggleButton research = new ToggleButton("Research notes");
+    private final NotesPane notes;
     private final StudyReader reader;
     private final VBox head;
     private final SplitPane answers;
@@ -106,19 +108,29 @@ final class StudyPage implements Page {
         level.getStyleClass().addAll("text-small", "text-muted");
         reader = new StudyReader(window, (text, parts) -> learn(text, () -> parts));
         ToggleGroup views = new ToggleGroup();
-        for (ToggleButton b : List.of(read, questions)) {
+        for (ToggleButton b : List.of(read, questions, research)) {
             b.setToggleGroup(views);
             b.setMinWidth(Region.USE_PREF_SIZE);
-            b.setOnAction(e -> view(b == read));
+            b.setOnAction(e -> view(b));
         }
         read.getStyleClass().add("left-pill");
-        questions.getStyleClass().add("right-pill");
+        questions.getStyleClass().add("center-pill");
+        research.getStyleClass().add("right-pill");
+        notes = new NotesPane(window, "New note…", new NotesPane.Source() {
+            @Override public List<Node> notes() throws Exception { return studies().notes(StudyPage.this.topic); }
+            @Override public Node add() throws Exception {
+                var name = Dialogs.ask("New note in " + StudyPage.this.topic.title(), "");
+                return name.isEmpty() ? null : window.context().workspace().createDocument(StudyPage.this.topic, name.get());
+            }
+            @Override public boolean movable() { return true; }
+            @Override public String place(Node note) { return placeOf(note.parentId()); }
+        });
         Button learn = button("Learn with AI…", () -> learn(lesson(), this::lessonPassages));
         learn.getStyleClass().add("accent");
         learn.disableProperty().bind(window.ai().running());
         HBox names = new HBox(8, title, level, space());
         names.setAlignment(Pos.BASELINE_LEFT);
-        FlowPane tools = row(new HBox(read, questions), learn, menu("Learn in my own chat", item("Copy the lesson request for Claude or ChatGPT", () -> window.ai().copy(() -> request(lesson(), lessonPassages()))),
+        FlowPane tools = row(new HBox(read, questions, research), learn, menu("Learn in my own chat", item("Copy the lesson request for Claude or ChatGPT", () -> window.ai().copy(() -> request(lesson(), lessonPassages()))),
                 item("Paste the answer", () -> window.ai().paste(() -> request(lesson(), lessonPassages()), (text, by) -> learned(topic, lesson(), lessonPassagesOrNone(), text, by)))),
                 folders, button("Teaching instructions", this::openInstructions));
 
@@ -168,7 +180,7 @@ final class StudyPage implements Page {
         past.setPlaceholder(new Label("No questions yet"));
         past.setCellFactory(v -> new EntryCell());
         past.getSelectionModel().selectedItemProperty().addListener((o, a, b) -> { if (!filling && b != null) show(b); });
-        VBox history = new VBox(8, heading("Questions in this topic"), past);
+        VBox history = new VBox(8, heading("Questions here and in everything inside"), past);
         history.setPadding(new Insets(12, 16, 12, 20));
         VBox.setVgrow(past, Priority.ALWAYS);
         SplitPane left = new SplitPane(scroll, history);
@@ -187,11 +199,32 @@ final class StudyPage implements Page {
     }
 
     /** Shows the folders and documents, or the questions. */
-    void view(boolean reading) {
-        (reading ? read : questions).setSelected(true);
-        head.setVisible(!reading);
-        head.setManaged(!reading);
-        root.setCenter(reading ? reader.root() : answers);
+    void view(boolean reading) { view(reading ? read : questions); }
+
+    private void view(ToggleButton wanted) {
+        wanted.setSelected(true);
+        head.setVisible(wanted == questions);
+        head.setManaged(wanted == questions);
+        if (wanted == research) notes.refresh();
+        root.setCenter(wanted == read ? reader.root() : wanted == questions ? answers : notes.root());
+    }
+
+    void showNote(Node note) {
+        view(research);
+        notes.show(note);
+    }
+
+    NotesPane notes() { return notes; }
+
+    @Override public boolean save() { return notes.save(); }
+
+    /** The name of the topic inside this one where something is kept. Empty when it is this one. */
+    private String placeOf(long node) {
+        try {
+            return node == topicId ? "" : window.context().workspace().find(node).map(Node::title).orElse("");
+        } catch (java.sql.SQLException e) {
+            return "";
+        }
     }
 
     /** Where to look: the folders of this topic, or all study folders. Folders of Reference are left out. */
@@ -293,6 +326,7 @@ final class StudyPage implements Page {
     @Override public void style(boolean dark, int fontSize) {
         answer.style(dark, fontSize);
         reader.preview().style(dark, fontSize);
+        notes.style(dark, fontSize);
     }
 
     @Override public void refresh() {
@@ -309,6 +343,7 @@ final class StudyPage implements Page {
                 reader.refresh(topic);
                 fillPlaces();
                 fillPast();
+                if (research.isSelected()) notes.refresh();
             } finally {
                 filling = false;
             }
@@ -331,7 +366,7 @@ final class StudyPage implements Page {
     }
 
     private void fillPast() throws Exception {
-        List<Entry> entries = window.context().studies().entries(topic);
+        List<Entry> entries = window.context().studies().entriesInside(topic);
         if (!entries.equals(past.getItems())) past.getItems().setAll(entries);
         if (shown != null) past.getSelectionModel().select(shown);
     }
@@ -594,7 +629,7 @@ final class StudyPage implements Page {
             question.setText(entry.question());
             mode.setValue(entry.mode());
         }
-        Button note = button("Save as note", () -> Dialogs.attempt("The note was not saved", () -> window.show(studies().saveAsNote(topic, entry))));
+        Button note = button("Save as note", () -> Dialogs.attempt("The note was not saved", () -> window.show(studies().saveAsNote(window.context().workspace().find(entry.topicId()).orElse(topic), entry))));
         Button again = button("Use this question", () -> {
             question.setText(entry.question());
             mode.setValue(entry.mode());
@@ -629,7 +664,7 @@ final class StudyPage implements Page {
 
                 **Learn with AI** gives a full lesson on the topic, like an expert teacher: what, why, who, when, where and how.
 
-                Answers stay in this topic. **Save as note** turns one into a document you can edit.
+                Answers stay in this topic. **Save as note** turns one into a note that you can edit under **Research notes**.
                 """);
     }
 
@@ -680,12 +715,12 @@ final class StudyPage implements Page {
         return b;
     }
 
-    private static final class EntryCell extends ListCell<Entry> {
+    private final class EntryCell extends ListCell<Entry> {
         EntryCell() { setPrefWidth(0); }
 
         @Override protected void updateItem(Entry entry, boolean empty) {
             super.updateItem(entry, empty);
-            setText(empty || entry == null ? null : (entry.open() ? "Open: " : "") + entry.question().lines().findFirst().orElse(""));
+            setText(empty || entry == null ? null : (entry.open() ? "Open: " : "") + entry.question().lines().findFirst().orElse("") + (placeOf(entry.topicId()).isEmpty() ? "" : "  ·  " + placeOf(entry.topicId())));
         }
     }
 }
