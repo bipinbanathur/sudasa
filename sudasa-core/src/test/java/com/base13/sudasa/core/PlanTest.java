@@ -162,7 +162,7 @@ class PlanTest {
 
     @Test void aPlannedItemEndsWithItsPeriod() {
         PlanItem item = new PlanItem(1, null, Type.TASK, Period.WEEK, "x", "", null, DAY, DAY.plusDays(4),
-                PlanItem.Priority.LOW, Status.NOT_STARTED, 0, true, Repeat.NONE, null);
+                PlanItem.Priority.LOW, Status.NOT_STARTED, 0, true, Repeat.NONE, null, PlanItem.Details.NONE);
         assertEquals(List.of(LocalDate.of(2027, 2, 1), LocalDate.of(2027, 2, 28)), List.of(item.plannedFor(Period.MONTH, LocalDate.of(2027, 2, 9)).start(), item.plannedFor(Period.MONTH, LocalDate.of(2027, 2, 9)).due()));
         assertEquals(LocalDate.of(2027, 1, 17), item.withPeriod(Period.WEEK).startingOn(DAY).due());
     }
@@ -209,5 +209,83 @@ class PlanTest {
         assertEquals("Project\n Task\n[No project]\n Goal\n Loose\n", lines(all.arrange(every, PlanService.GroupBy.PROJECT, c), 0));
         assertEquals("[Personal]\n Goal\n  Project\n[Personal › Health]\n Task\n[No category]\n Loose\n", lines(all.arrange(every, PlanService.GroupBy.CATEGORY, c), 0));
         assertEquals("[Goal]\n Goal\n[Project]\n Project\n[Task]\n Task\n Loose\n", lines(all.arrange(every, PlanService.GroupBy.TYPE, c), 0));
+    }
+
+    PlanItem item(PlanItem parent, Type type, String title) throws SQLException { return plans.createInside(parent, title, type, Period.DAY, null); }
+
+    PlanItem details(PlanItem item, java.util.function.UnaryOperator<PlanItem.Details> edit) throws SQLException {
+        plans.update(now(item).withDetails(edit.apply(now(item).details())));
+        return now(item);
+    }
+
+    @Test void aTaskLinkedToAGoalCountsInTheGoalAndOnlyOnceInTheProject() throws Exception {
+        PlanItem project = plans.create("House", Type.PROJECT, Period.YEAR, DAY, null);
+        PlanItem goal = item(project, Type.GOAL, "Roof");
+        PlanItem linked = details(item(project, Type.TASK, "Tiles"), d -> d.withGoal(goal.id()).withEstimated(10000L).withActual(12000L));
+        PlanItem free = details(item(project, Type.TASK, "Paint"), d -> d.withEstimated(5000L));
+        plans.update(linked.withStatus(Status.COMPLETED));
+        var all = plans.load();
+        assertEquals(100, all.progress(all.get(goal.id())));
+        assertEquals(50, all.progress(all.get(project.id())));
+        assertEquals(15000L, all.expense(all.get(project.id()), false));
+        assertEquals(12000L, all.expense(all.get(project.id()), true));
+        assertEquals(goal.id(), all.goal(all.get(linked.id())).id());
+        var rows = all.arrange(List.of(all.get(linked.id()), all.get(free.id())), PlanService.GroupBy.GOAL, List.of());
+        assertEquals(List.of("Roof", "No goal"), rows.stream().map(r -> r.item() != null ? r.item().title() : r.heading()).toList());
+        assertEquals("Tiles", rows.getFirst().rows().getFirst().item().title());
+
+        details(project, d -> d.withEstimated(99900L));
+        all = plans.load();
+        assertEquals(99900L, all.expense(all.get(project.id()), false));
+        assertEquals(15000L, all.expenseInside(all.get(project.id()), false));
+        var report = all.report(all.get(project.id()), DAY);
+        assertEquals(List.of(2, 1, 0, 50), List.of(report.tasks(), report.done(), report.overdue(), report.progress()));
+
+        // Without its goal, the task counts in the project again.
+        plans.delete(goal);
+        assertEquals(50, plans.load().progress(now(project)));
+    }
+
+    @Test void linksStayWithinOneProject() throws Exception {
+        PlanItem a = plans.create("A", Type.PROJECT, Period.YEAR, DAY, null);
+        PlanItem b = plans.create("B", Type.PROJECT, Period.YEAR, DAY, null);
+        PlanItem goal = item(a, Type.GOAL, "G");
+        PlanItem task = item(a, Type.TASK, "T");
+        var contact = plans.save(new PlanService.Contact(0, a.id(), "Asha", "Client", "98450", "asha@example.com", ""));
+        details(task, d -> d.withGoal(goal.id()).withContact(contact.id()));
+        PlanItem other = item(b, Type.TASK, "O");
+        assertThrows(IllegalArgumentException.class, () -> details(other, d -> d.withGoal(goal.id())));
+        assertThrows(IllegalArgumentException.class, () -> details(other, d -> d.withContact(contact.id())));
+        plans.move(now(task), b);
+        assertEquals(PlanItem.Details.NONE, now(task).details());
+        details(item(a, Type.TASK, "T2"), d -> d.withContact(contact.id()));
+        plans.delete(contact);
+        assertTrue(plans.load().inProject(a.id()).stream().allMatch(i -> i.details().contactId() == null));
+        assertThrows(IllegalArgumentException.class, () -> plans.save(new PlanService.Contact(0, a.id(), "X", "", "", "not a mail", "")));
+    }
+
+    @Test void aSubTaskAlwaysBelongsToATask() throws Exception {
+        PlanItem project = plans.create("P", Type.PROJECT, Period.YEAR, DAY, null);
+        assertThrows(IllegalArgumentException.class, () -> item(project, Type.SUBTASK, "S"));
+        assertThrows(IllegalArgumentException.class, () -> plans.create("S", Type.SUBTASK, Period.DAY, DAY, null));
+        PlanItem task = item(project, Type.TASK, "T");
+        PlanItem sub = item(task, Type.SUBTASK, "S");
+        assertThrows(IllegalArgumentException.class, () -> plans.move(sub, project));
+        assertThrows(IllegalArgumentException.class, () -> plans.update(now(task).withType(Type.MILESTONE)));
+        assertThrows(IllegalArgumentException.class, () -> plans.update(item(project, Type.TASK, "U").withType(Type.SUBTASK)));
+        assertEquals(2, plans.load().inProject(project.id()).stream().filter(i -> !i.title().equals("U")).count());
+    }
+
+    @Test void codesAreUniqueAndListsCanBeChanged() throws Exception {
+        PlanItem a = details(plans.create("A", Type.PROJECT, Period.YEAR, DAY, null), d -> d.withCode("LLB-1").withProjectType("Client"));
+        PlanItem b = plans.create("B", Type.PROJECT, Period.YEAR, DAY, null);
+        assertThrows(IllegalArgumentException.class, () -> details(b, d -> d.withCode("llb-1")));
+        assertEquals(a.id(), plans.search("llb-1", 5).getFirst().item().id());
+        plans.renameOption(PlanService.Option.PROJECT, "Client", "Customer");
+        assertEquals("Customer", now(a).details().projectType());
+        assertThrows(IllegalArgumentException.class, () -> plans.addOption(PlanService.Option.PROJECT, "customer"));
+        PlanItem alone = plans.create("Alone", Type.TASK, Period.DAY, DAY, null);
+        item(a, Type.TASK, "Inside");
+        assertEquals(List.of(alone.id()), plans.load().withoutProject().stream().map(PlanItem::id).toList());
     }
 }

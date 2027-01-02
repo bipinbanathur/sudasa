@@ -86,7 +86,7 @@ final class HomePage {
             row.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
             content.getChildren().add(row);
         }
-        if (items.size() > 8) content.getChildren().add(new Label("and " + (items.size() - 8) + " more in Plans"));
+        if (items.size() > 8) content.getChildren().add(new Label("and " + (items.size() - 8) + " more in Projects"));
     }
 
     void refresh() {

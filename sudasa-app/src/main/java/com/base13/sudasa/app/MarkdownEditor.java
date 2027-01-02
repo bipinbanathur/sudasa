@@ -30,6 +30,8 @@ final class MarkdownEditor {
         void openLink(String link);
         /** Called after each successful save. */
         void saved();
+        /** Called before the file is changed. */
+        default void beforeSave(Path file) throws IOException { }
     }
 
     private static final Logger LOG = Logger.getLogger(MarkdownEditor.class.getName());
@@ -78,7 +80,7 @@ final class MarkdownEditor {
 
     void style(boolean dark, int fontSize) { preview.style(dark, fontSize); }
 
-    private boolean changed() { return !text.getText().equals(onDisk.replace("\r\n", "\n").replace('\r', '\n')); }
+    private boolean changed() { return !DocumentStore.sameText(text.getText(), onDisk); }
 
     /** Saves if needed. Returns false when the text could not be written. */
     boolean save() {
@@ -86,6 +88,7 @@ final class MarkdownEditor {
         if (!changed()) return true;
         try {
             String value = text.getText();
+            host.beforeSave(file);
             Path kept = DocumentStore.saveChecked(file, onDisk, value);
             onDisk = value;
             host.saved();
@@ -104,7 +107,7 @@ final class MarkdownEditor {
         if (changed() || !Files.exists(file)) return;
         try {
             String now = DocumentStore.readText(file);
-            if (now.equals(onDisk)) return;
+            if (DocumentStore.sameText(now, onDisk)) return;
             onDisk = now;
             text.setText(now);
             autosave.stop();

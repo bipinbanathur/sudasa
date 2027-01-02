@@ -32,6 +32,7 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.util.StringConverter;
+import com.base13.sudasa.core.Money;
 import com.base13.sudasa.core.Node;
 import com.base13.sudasa.core.PlanItem;
 import com.base13.sudasa.core.PlanService;
@@ -46,6 +47,8 @@ final class PlanDetail {
     private final MainWindow window;
     private final Runnable changed;
     private final Runnable close;
+    /** True on a project's own page, which has other tabs for what is inside. */
+    private final boolean general;
     private final VBox content = new VBox(12);
     private final ScrollPane root = new ScrollPane(content);
 
@@ -61,15 +64,20 @@ final class PlanDetail {
     private ComboBox<PlanItem.Status> status;
     private final VBox comments = new VBox(8);
     private final VBox history = new VBox(4);
+    private final Label inside = new Label();
 
-    PlanDetail(MainWindow window, Runnable changed, Runnable close) {
+    PlanDetail(MainWindow window, Runnable changed, Runnable close) { this(window, changed, close, false); }
+
+    PlanDetail(MainWindow window, Runnable changed, Runnable close, boolean general) {
         this.window = window;
+        this.general = general;
         this.changed = changed;
         this.close = close;
         content.setPadding(new Insets(14, 16, 24, 16));
         root.setFitToWidth(true);
         root.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         root.setMinWidth(300);
+        if (general) content.setMaxWidth(820);
     }
 
     ScrollPane root() { return root; }
@@ -121,8 +129,12 @@ final class PlanDetail {
             item = plans().find(item.id()).orElseThrow();
             window.status(next.map(n -> "Done. The next one is planned for " + PlansPage.DATE.format(n.due())).orElse("Saved"));
         });
-        if (ok) changed.run();
-        else reload();
+        if (ok) {
+            changed.run();
+            if (item.type() == PlanItem.Type.PROJECT) window.tree().refresh();
+        } else {
+            reload();
+        }
         return ok;
     }
 
@@ -141,7 +153,8 @@ final class PlanDetail {
         title.setOnAction(e -> save());
         title.focusedProperty().addListener((o, was, is) -> { if (!is) save(); });
         HBox.setHgrow(title, Priority.ALWAYS);
-        HBox top = new HBox(8, title, button("Close", close));
+        HBox top = new HBox(8, title);
+        if (!general) top.getChildren().add(button("Close", close));
         top.setAlignment(Pos.CENTER_LEFT);
 
         status = combo(List.of(PlanItem.Status.values()), item.status(), v -> change(i -> i.withStatus(v)));
@@ -155,14 +168,39 @@ final class PlanDetail {
         fields.setHgrow(Priority.ALWAYS);
         grid.getColumnConstraints().setAll(labels, fields);
         int row = 0;
+        boolean project = item.type() == PlanItem.Type.PROJECT;
+        PlanItem in = all.get(item.id()) == null ? null : all.project(all.get(item.id()));
+        if (project) {
+            TextField code = new TextField(item.details().code());
+            code.setPromptText("A short code of your own");
+            whenLeft(code, () -> item.details().code(), v -> i -> i.withDetails(i.details().withCode(v)));
+            grid.addRow(row++, new Label("Code"), code);
+            List<String> types = new ArrayList<>(plans().options(PlanService.Option.PROJECT));
+            if (!item.details().projectType().isEmpty() && !types.contains(item.details().projectType())) types.add(item.details().projectType());
+            types.addFirst("");
+            grid.addRow(row++, new Label("Type"), combo(types, item.details().projectType(), v -> change(i -> i.withDetails(i.details().withProjectType(v))), v -> v.isEmpty() ? "No type" : v));
+        }
         grid.addRow(row++, new Label("Status"), status);
         grid.addRow(row++, new Label("Priority"), combo(List.of(PlanItem.Priority.values()), item.priority(), v -> change(i -> i.withPriority(v))));
-        grid.addRow(row++, new Label("Start date"), date(item.start(), v -> change(i -> i.startingOn(v))));
-        grid.addRow(row++, new Label("End date"), date(item.due(), v -> change(i -> i.withDates(i.start(), v))));
+        grid.addRow(row++, new Label("Start date"), date(item.start(), v -> change(i -> i.type() == PlanItem.Type.GOAL || i.type() == PlanItem.Type.PROJECT ? i.withDates(v, i.due()) : i.startingOn(v))));
+        grid.addRow(row++, new Label(project || item.type() == PlanItem.Type.GOAL ? "Target date" : "End date"), date(item.due(), v -> change(i -> i.withDates(i.start(), v))));
+        grid.addRow(row++, new Label("Estimated expense"), money(false));
+        grid.addRow(row++, new Label("Actual expense"), money(true));
+        inside.setWrapText(true);
+        inside.getStyleClass().setAll("label", "text-small", "text-muted");
+        grid.add(inside, 1, row++);
+        if (in != null && !project && item.type() != PlanItem.Type.GOAL) {
+            List<Link> goals = new ArrayList<>(List.of(new Link(null, "No goal")));
+            all.inProject(in.id()).stream().filter(g -> g.type() == PlanItem.Type.GOAL).forEach(g -> goals.add(new Link(g.id(), g.title())));
+            grid.addRow(row++, new Label("Goal"), combo(goals, Link.of(goals, item.details().goalId()), v -> change(i -> i.withDetails(i.details().withGoal(v.id())))));
+            List<Link> people = new ArrayList<>(List.of(new Link(null, "No contact")));
+            plans().contacts(in).forEach(c -> people.add(new Link(c.id(), c.toString())));
+            grid.addRow(row++, new Label("Contact"), combo(people, Link.of(people, item.details().contactId()), v -> change(i -> i.withDetails(i.details().withContact(v.id())))));
+        }
         grid.addRow(row++, new Label("Repeat"), combo(List.of(PlanItem.Repeat.values()), item.repeat(), v -> change(i -> i.withRepeat(v))));
         grid.addRow(row++, new Label("Category"), combo(categories, current, v -> change(i -> i.withCategory(v == NONE ? null : Long.valueOf(v.id())))));
-        grid.addRow(row++, new Label("Type"), combo(List.of(PlanItem.Type.values()), item.type(), v -> change(i -> i.withType(v))));
-        grid.addRow(row, new Label("Plan"), combo(PlanItem.Period.listed(), item.period(),
+        if (!general) grid.addRow(row++, new Label(project ? "Kind" : "Type"), combo(List.of(PlanItem.Type.values()), item.type(), v -> change(i -> i.withType(v))));
+        if (!general && (in == null || project || item.type() != PlanItem.Type.GOAL)) grid.addRow(row, new Label("Plan"), combo(PlanItem.Period.listed(), item.period(),
                 v -> change(i -> i.plannedFor(v, i.start() != null ? i.start() : i.due() != null ? i.due() : LocalDate.now())), PlanItem.Period::plan));
 
         percent = new Slider(0, 100, item.percent());
@@ -186,8 +224,12 @@ final class PlanDetail {
         description.setPromptText("Details");
         description.focusedProperty().addListener((o, was, is) -> { if (!is) save(); });
 
-        FlowPane actions = new FlowPane(8, 8, button("Add inside…", () -> addInside(item, id -> { })), button("Notes", this::openNotes),
-                button("Move into…", () -> move(item)), button("Delete…", () -> delete(item)));
+        FlowPane actions = new FlowPane(8, 8);
+        if (project && !general) actions.getChildren().add(button("Open the project", () -> window.openProject(item.id())));
+        if (!general) actions.getChildren().add(button(item.type().holdsSubtasks() ? "Add sub task…" : "Add inside…", () -> addInside(item, id -> { })));
+        actions.getChildren().add(button("Notes", this::openNotes));
+        if (!general) actions.getChildren().add(button("Move into…", () -> move(item)));
+        actions.getChildren().add(button("Delete…", () -> delete(item)));
 
         comment = new TextArea();
         comment.setWrapText(true);
@@ -207,6 +249,27 @@ final class PlanDetail {
         updateCalculated();
     }
 
+    private record Link(Long id, String label) {
+        @Override public String toString() { return label; }
+        static Link of(List<Link> all, Long id) { return all.stream().filter(l -> java.util.Objects.equals(l.id(), id)).findFirst().orElse(all.getFirst()); }
+    }
+
+    /** Stores what was typed when the user leaves the field or presses Enter. */
+    private void whenLeft(TextField field, java.util.function.Supplier<String> stored, java.util.function.Function<String, UnaryOperator<PlanItem>> edit) {
+        Runnable commit = () -> { if (!filling && !field.getText().strip().equals(stored.get())) change(i -> edit.apply(field.getText()).apply(i)); };
+        field.setOnAction(e -> commit.run());
+        field.focusedProperty().addListener((o, was, is) -> { if (!is) commit.run(); });
+    }
+
+    private TextField money(boolean actual) throws Exception {
+        String sign = window.context().settings().currency();
+        java.util.function.Supplier<String> stored = () -> Money.format(actual ? item.details().actual() : item.details().estimated(), sign);
+        TextField field = new TextField(stored.get());
+        field.setPromptText("Such as " + Money.format(1250000L, sign));
+        whenLeft(field, stored, v -> i -> i.withDetails(actual ? i.details().withActual(Money.parse(v)) : i.details().withEstimated(Money.parse(v))));
+        return field;
+    }
+
     private static Label section(String text) {
         Label label = new Label(text);
         label.getStyleClass().add("text-bold");
@@ -221,13 +284,21 @@ final class PlanDetail {
         Dialogs.attempt("The comments and history could not be loaded", () -> {
             boolean calculated = all.calculated(item);
             boolean completed = item.status() == PlanItem.Status.COMPLETED;
-            long inside = all.children(item.id()).stream().filter(c -> c.status() != PlanItem.Status.CANCELLED).count();
+            PlanItem now = all.get(item.id()) == null ? item : all.get(item.id());
+            String sign = window.context().settings().currency();
+            Long estimated = all.expenseInside(now, false);
+            Long actual = all.expenseInside(now, true);
+            inside.setText(estimated == null && actual == null ? "" : "What is inside adds up to " + (estimated == null ? "no estimate" : Money.format(estimated, sign) + " estimated")
+                    + (actual == null ? "" : " and " + Money.format(actual, sign) + " spent") + ". An amount above is used instead of it.");
+            inside.setVisible(!inside.getText().isEmpty());
+            inside.setManaged(inside.isVisible());
+            long parts = all.parts(item.id()).stream().filter(c -> c.status() != PlanItem.Status.CANCELLED).count();
             progressNote.setText(all.progress(item) + "%" + (completed ? ", because it is completed"
-                    : calculated ? ", the average of the " + (inside == 1 ? "item" : inside + " items") + " inside" : ", set by you"));
+                    : calculated ? ", the average of the " + (parts == 1 ? "item" : parts + " items") + " inside" : ", set by you"));
             percent.setDisable(completed || calculated);
             if (!percent.isValueChanging()) percent.setValue(completed || calculated ? all.progress(item) : item.percent());
-            fromChildren.setVisible(inside > 0);
-            fromChildren.setManaged(inside > 0);
+            fromChildren.setVisible(parts > 0);
+            fromChildren.setManaged(parts > 0);
             comments.getChildren().clear();
             for (PlanService.Entry c : plans().comments(item)) {
                 Label text = new Label(c.text());
@@ -265,7 +336,8 @@ final class PlanDetail {
         TextField name = new TextField();
         name.setPrefColumnCount(28);
         ComboBox<PlanItem.Type> type = new ComboBox<>();
-        type.getItems().setAll(PlanItem.Type.values());
+        type.getItems().setAll(parent.type().holdsSubtasks() ? List.of(PlanItem.Type.SUBTASK)
+                : java.util.Arrays.stream(PlanItem.Type.values()).filter(t -> t != PlanItem.Type.SUBTASK).toList());
         type.setValue(parent.type().child());
         ComboBox<PlanItem.Period> plan = new ComboBox<>();
         plan.setConverter(new StringConverter<>() {
@@ -311,6 +383,7 @@ final class PlanDetail {
         Dialogs.attempt("The item was not deleted", () -> {
             plans().delete(target);
             changed.run();
+            if (target.type() == PlanItem.Type.PROJECT) window.projectDeleted(target.id());
         });
     }
 
@@ -324,7 +397,7 @@ final class PlanDetail {
             PlanService.Snapshot now = plans().load();
             List<Place> places = new ArrayList<>();
             for (PlanItem i : now.all()) {
-                if (i.id() == target.id() || !i.status().open()) continue;
+                if (i.id() == target.id() || !i.status().open() || target.type() == PlanItem.Type.SUBTASK && !i.type().holdsSubtasks()) continue;
                 StringBuilder path = new StringBuilder(i.title());
                 for (PlanItem p = i; p.parentId() != null && now.get(p.parentId()) != null; ) {
                     p = now.get(p.parentId());
@@ -334,7 +407,7 @@ final class PlanDetail {
             }
             places.sort((a, b) -> a.label().compareToIgnoreCase(b.label()));
             Place topLevel = new Place(null, "(Top level, not inside anything)");
-            places.addFirst(topLevel);
+            if (target.type() != PlanItem.Type.SUBTASK) places.addFirst(topLevel);
             Place current = places.stream().filter(p -> p.item() != null && target.parentId() != null && p.item().id() == target.parentId())
                     .findFirst().orElse(topLevel);
             ChoiceDialog<Place> dialog = new ChoiceDialog<>(current, places);
@@ -361,7 +434,7 @@ final class PlanDetail {
             }
             List<Node> nodes = workspace.all();
             Node activity = nodes.stream().filter(n -> PlansPage.ALL.equals(n.view())).findFirst()
-                    .orElseThrow(() -> new IllegalArgumentException("The Plans activity was deleted. Restore it from Settings, under Deleted items."));
+                    .orElseThrow(() -> new IllegalArgumentException("The Projects activity was deleted. Restore it from Settings, under Deleted items."));
             Optional<Node> folder = nodes.stream().filter(n -> !n.isDocument() && n.title().equals("Plan notes")
                     && n.parentId() != null && n.parentId() == activity.id()).findFirst();
             Node document = workspace.createDocument(folder.isPresent() ? folder.get() : workspace.createFolder(activity, "Plan notes"), item.title());

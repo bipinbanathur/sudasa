@@ -32,6 +32,7 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
+import com.base13.sudasa.core.Money;
 import com.base13.sudasa.core.PlanItem;
 import com.base13.sudasa.core.PlanItem.Period;
 import com.base13.sudasa.core.PlanItem.Status;
@@ -39,15 +40,19 @@ import com.base13.sudasa.core.PlanService;
 import com.base13.sudasa.core.PlanService.Category;
 import com.base13.sudasa.core.PlanService.GroupBy;
 
-/** One plan view: a year, month, week or day, or everything. The chosen item's details are on the right. */
+/** One list of plans: a year, month, week or day, the goals or tasks of a project, the tasks without a project, or everything. The chosen item's details are on the right. */
 final class PlansPage implements Page {
 
     static final String ALL = "plans.all";
+    static final String TASKS = "plans.tasks";
+
+    private enum Kind { PERIOD, EVERYTHING, GOALS, TASKS, LOOSE }
+
     static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("d MMM yyyy");
 
     private enum Show {
         EVERYTHING("Everything"), OPEN("Open"), OVERDUE("Overdue"), SOON("Due in 7 days"), BLOCKED("Blocked"),
-        NO_DATE("No due date"), DONE("Completed");
+        NO_DATE("No end date"), DONE("Completed");
         private final String label;
         Show(String label) { this.label = label; }
         @Override public String toString() { return label; }
@@ -70,6 +75,9 @@ final class PlansPage implements Page {
     private final MainWindow window;
     /** Null for the view of everything. */
     private final Period period;
+    private final Kind kind;
+    /** The project whose goals or tasks are shown. */
+    private final Long project;
     private LocalDate day = LocalDate.now();
     private final BorderPane root = new BorderPane();
     private final SplitPane split = new SplitPane();
@@ -87,11 +95,23 @@ final class PlansPage implements Page {
     private final PlanDetail detail;
     private PlanService.Snapshot all;
     private Map<Long, String> categoryNames = Map.of();
+    private final Map<Long, String> contactNames = new HashMap<>();
+    private String currency = "";
     private boolean refreshing;
 
     PlansPage(MainWindow window, String view) {
+        this(window, ALL.equals(view) ? Kind.EVERYTHING : TASKS.equals(view) ? Kind.LOOSE : Kind.PERIOD,
+                ALL.equals(view) || TASKS.equals(view) ? null : Period.valueOf(view.substring("plans.".length()).toUpperCase(java.util.Locale.ROOT)), null);
+    }
+
+    static PlansPage goals(MainWindow window, long project) { return new PlansPage(window, Kind.GOALS, null, project); }
+    static PlansPage tasks(MainWindow window, long project) { return new PlansPage(window, Kind.TASKS, null, project); }
+
+    private PlansPage(MainWindow window, Kind kind, Period period, Long project) {
         this.window = window;
-        this.period = ALL.equals(view) ? null : Period.valueOf(view.substring("plans.".length()).toUpperCase(java.util.Locale.ROOT));
+        this.kind = kind;
+        this.period = period;
+        this.project = project;
         this.detail = new PlanDetail(window, this::refresh, () -> select(-1));
         heading.getStyleClass().add("title-3");
         summary.getStyleClass().add("text-muted");
@@ -118,23 +138,28 @@ final class PlansPage implements Page {
         show.setOnAction(e -> refresh());
         category.setOnAction(e -> refresh());
         top.getChildren().addAll(heading, space);
-        HBox views = new HBox(8, new Label("View"), group, category, show);
+        HBox views = kind == Kind.GOALS ? new HBox(8, new Label("View"), show) : kind == Kind.TASKS ? new HBox(8, new Label("View"), group, show) : new HBox(8, new Label("View"), group, category, show);
         views.setAlignment(Pos.CENTER_LEFT);
 
         quick.setPromptText(switch (period) {
-            case null -> "What is it? It gets no date until you set one";
+            case null -> kind == Kind.GOALS ? "What do you want to reach?" : "What is it? It gets no date until you set one";
             case YEAR -> "What is it? It ends when the year ends";
             case MONTH -> "What is it? It ends when the month ends";
             case WEEK -> "What is it? It ends when the week ends";
             case DAY -> "What is it? It ends when the day ends";
         });
-        type.getItems().setAll(PlanItem.Type.values());
-        type.setValue(period == null ? PlanItem.Type.TASK : period.usualType());
+        type.getItems().setAll(switch (kind) {
+            case GOALS -> List.of(PlanItem.Type.GOAL);
+            case TASKS -> List.of(PlanItem.Type.TASK, PlanItem.Type.SUBTASK, PlanItem.Type.MILESTONE);
+            case LOOSE -> List.of(PlanItem.Type.TASK, PlanItem.Type.SUBTASK, PlanItem.Type.MILESTONE, PlanItem.Type.GOAL);
+            case PERIOD, EVERYTHING -> List.of(PlanItem.Type.values());
+        });
+        type.setValue(kind == Kind.GOALS ? PlanItem.Type.GOAL : period == null ? PlanItem.Type.TASK : period.usualType());
         quick.setOnAction(e -> add());
         HBox.setHgrow(quick, Priority.ALWAYS);
         HBox adding = new HBox(8, new Label("New"), type, quick, button("Add", this::add));
         adding.setAlignment(Pos.CENTER_LEFT);
-        VBox header = new VBox(10, top, adding, views, summary);
+        VBox header = project != null ? new VBox(10, adding, views, summary) : new VBox(10, top, adding, views, summary);
         header.setPadding(new Insets(14, 16, 10, 16));
         root.setTop(header);
 
@@ -149,7 +174,7 @@ final class PlansPage implements Page {
     PlanDetail detail() { return detail; }
     TextField quick() { return quick; }
     String summary() { return summary.getText(); }
-    String title() { return period == null ? "All plans" : period.plan() + " plan"; }
+    String title() { return kind == Kind.LOOSE ? "Tasks" : period == null ? "All plans" : period.plan() + " plan"; }
 
     /** Stores text still being typed. False when it was refused. */
     @Override public boolean save() { return detail.save(); }
@@ -170,7 +195,7 @@ final class PlansPage implements Page {
 
     private String periodTitle() {
         return switch (period) {
-            case null -> "All plans";
+            case null -> title();
             case YEAR -> String.valueOf(day.getYear());
             case MONTH -> day.format(DateTimeFormatter.ofPattern("MMMM yyyy"));
             case WEEK -> period.first(day).format(DateTimeFormatter.ofPattern("d MMM")) + " – " + DATE.format(period.last(day));
@@ -182,12 +207,55 @@ final class PlansPage implements Page {
         if (quick.getText().isBlank() || !save()) return;
         Dialogs.attempt("The item was not added", () -> {
             Long in = category.getValue() == ANY ? null : Long.valueOf(category.getValue().id());
-            PlanItem item = window.context().plans().create(quick.getText(), type.getValue(), period == null ? Period.DAY : period, period == null ? null : day, in);
+            PlanItem item;
+            if (type.getValue() == PlanItem.Type.SUBTASK) {
+                PlanItem task = taskFor();
+                if (task == null) return;
+                item = window.context().plans().createInside(task, quick.getText());
+            } else if (project != null) {
+                item = window.context().plans().createInside(all.get(project), quick.getText(), type.getValue(), Period.DAY, null);
+            } else {
+                item = window.context().plans().create(quick.getText(), type.getValue(), period == null ? Period.DAY : period, period == null ? null : day, in);
+            }
+            if (item.type() == PlanItem.Type.PROJECT) window.tree().refresh();
             quick.clear();
             if (!show.getValue().accepts(item, LocalDate.now())) show.setValue(Show.EVERYTHING);
             refresh();
             select(item.id());
         });
+    }
+
+    private record Choice(PlanItem task) {
+        @Override public String toString() { return task.title(); }
+    }
+
+    /** The task a new sub task belongs to: the chosen one, or one the user picks. Null when there is none. */
+    private PlanItem taskFor() {
+        PlanItem chosen = selected();
+        if (chosen != null && chosen.type().holdsSubtasks()) return chosen;
+        List<Choice> tasks = scope().stream().filter(i -> i.type() == PlanItem.Type.TASK && i.status().open()).map(Choice::new).toList();
+        if (tasks.isEmpty()) {
+            Dialogs.info("Add a task first", "A sub task always belongs to a task, and there is no open task here yet.");
+            return null;
+        }
+        javafx.scene.control.ChoiceDialog<Choice> dialog = new javafx.scene.control.ChoiceDialog<>(tasks.getFirst(), tasks);
+        dialog.setTitle("SuDasa");
+        dialog.setHeaderText("Which task does it belong to?");
+        dialog.setGraphic(null);
+        return dialog.showAndWait().map(Choice::task).orElse(null);
+    }
+
+    /** Everything this list is about, before the filters. */
+    private List<PlanItem> scope() {
+        List<PlanItem> items = new ArrayList<>();
+        switch (kind) {
+            case EVERYTHING -> all.all().forEach(items::add);
+            case PERIOD -> all.inPeriod(period, day, LocalDate.now()).forEach(id -> items.add(all.get(id)));
+            case GOALS -> all.inProject(project).stream().filter(i -> i.type() == PlanItem.Type.GOAL).forEach(items::add);
+            case TASKS -> all.inProject(project).stream().filter(i -> i.type() != PlanItem.Type.GOAL).forEach(items::add);
+            case LOOSE -> items.addAll(all.withoutProject());
+        }
+        return items;
     }
 
     /** Shows one item, clearing filters that would hide it. */
@@ -228,9 +296,14 @@ final class PlansPage implements Page {
         }
 
         all = plans.load();
+        currency = window.context().settings().currency();
+        contactNames.clear();
+        if (project != null) {
+            if (all.get(project) == null) return;
+            plans.contacts(all.get(project)).forEach(c -> contactNames.put(c.id(), c.name()));
+        }
         Set<Long> shown = new HashSet<>();
-        if (period == null) all.all().forEach(i -> shown.add(i.id()));
-        else shown.addAll(all.inPeriod(period, day, today));
+        scope().forEach(i -> shown.add(i.id()));
         shown.removeIf(id -> {
             PlanItem i = all.get(id);
             return !show.getValue().accepts(i, today) || category.getValue() != ANY && !accepted.contains(i.categoryId());
@@ -240,7 +313,7 @@ final class PlansPage implements Page {
         Map<Long, TreeItem<PlanItem>> rows = new HashMap<>();
         TreeItem<PlanItem> top = new TreeItem<>();
         grouped.clear();
-        for (PlanService.Row r : all.arrange(ordered, group.getValue(), categories)) place(r, top, rows);
+        for (PlanService.Row r : all.arrange(ordered, kind == Kind.GOALS ? GroupBy.NOTHING : group.getValue(), categories)) place(r, top, rows);
         table.setRoot(top);
         if (before != null && rows.containsKey(before.id())) table.getSelectionModel().select(rows.get(before.id()));
 
@@ -269,7 +342,7 @@ final class PlansPage implements Page {
     /** A line that is only a heading. It has a number below -1, so it is never taken for an item. */
     private static PlanItem heading(String text) {
         return new PlanItem(-2 - Math.abs((long) text.hashCode()), null, PlanItem.Type.TASK, Period.DAY, text, "", null, null, null, PlanItem.Priority.MEDIUM,
-                Status.NOT_STARTED, 0, false, PlanItem.Repeat.NONE, null);
+                Status.NOT_STARTED, 0, false, PlanItem.Repeat.NONE, null, PlanItem.Details.NONE);
     }
 
     private static boolean real(PlanItem i) { return i != null && i.id() > 0; }
@@ -358,22 +431,31 @@ final class PlansPage implements Page {
         TreeTableColumn<PlanItem, PlanItem> name = column("Item", 300);
         name.setMinWidth(160);
         name.setCellFactory(v -> new NameCell());
-        TreeTableColumn<PlanItem, PlanItem> progress = column("Progress", 120);
+        TreeTableColumn<PlanItem, PlanItem> progress = column("Progress", 105);
         progress.setCellFactory(v -> new ProgressCell());
         TreeTableColumn<PlanItem, PlanItem> types = text("Type", 80, i -> i.type().toString());
         TreeTableColumn<PlanItem, PlanItem> categoryColumn = text("Category", 130,
                 i -> i.categoryId() == null ? "" : categoryNames.getOrDefault(i.categoryId(), ""));
         TreeTableColumn<PlanItem, PlanItem> priority = text("Priority", 75, i -> i.priority().toString());
-        // The details beside the table show these three, so the names get their room.
+        TreeTableColumn<PlanItem, PlanItem> start = text("Start date", 105, i -> i.start() == null ? "" : DATE.format(i.start()));
+        TreeTableColumn<PlanItem, PlanItem> goal = text("Goal", 115, i -> all.goal(i) == null || all.goal(i) == i ? "" : all.goal(i).title());
+        TreeTableColumn<PlanItem, PlanItem> contact = text("Contact", 90, i -> i.details().contactId() == null ? "" : contactNames.getOrDefault(i.details().contactId(), ""));
+        TreeTableColumn<PlanItem, PlanItem> estimated = text("Estimated", 85, i -> Money.format(all.expense(i, false), currency));
+        TreeTableColumn<PlanItem, PlanItem> actual = text("Actual", 85, i -> Money.format(all.expense(i, true), currency));
+        TreeTableColumn<PlanItem, PlanItem> statuses = text("Status", 95, i -> i.status().toString());
+        TreeTableColumn<PlanItem, PlanItem> end = text(kind == Kind.GOALS ? "Target date" : "End date", 100, i -> i.due() == null ? "" : DATE.format(i.due()));
+        List<TreeTableColumn<PlanItem, PlanItem>> wide = switch (kind) {
+            case GOALS -> List.of(name, statuses, start, end, estimated, actual, progress);
+            case TASKS -> List.of(name, types, goal, contact, statuses, end, estimated, actual, progress);
+            default -> List.of(name, types, categoryColumn, statuses, priority, end, progress);
+        };
+        table.getColumns().setAll(wide);
+        // The details beside the table show the rest, so the names get their room.
+        List<TreeTableColumn<PlanItem, PlanItem>> narrow = List.of(name, statuses, end, progress);
         split.getItems().addListener((javafx.collections.ListChangeListener<javafx.scene.Node>) c -> {
-            boolean wide = split.getItems().size() == 1;
-            types.setVisible(wide);
-            categoryColumn.setVisible(wide);
-            priority.setVisible(wide);
+            List<TreeTableColumn<PlanItem, PlanItem>> wanted = split.getItems().size() == 1 ? wide : narrow;
+            if (!table.getColumns().equals(wanted)) table.getColumns().setAll(wanted);
         });
-        table.getColumns().setAll(List.of(name, types, categoryColumn,
-                text("Status", 105, i -> i.status().toString()), priority,
-                text("End date", 110, i -> i.due() == null ? "" : DATE.format(i.due())), progress));
         table.setTreeColumn(name);
         table.setRowFactory(v -> new TreeTableRow<>() {
             @Override protected void updateItem(PlanItem i, boolean empty) {
@@ -404,7 +486,7 @@ final class PlansPage implements Page {
         menu.getItems().addAll(entry("Add inside…", () -> detail.addInside(item, this::select)), new SeparatorMenuItem(),
                 entry(in == Period.DAY ? "Plan for today" : "Plan for this " + name, () -> change(item, item.plannedFor(in, today))),
                 entry(in == Period.DAY ? "Plan for tomorrow" : "Plan for next " + name, () -> change(item, item.plannedFor(in, in.move(today, 1)))), new SeparatorMenuItem(),
-                entry("Move into…", () -> detail.move(item)), entry("Delete…", () -> detail.delete(item)));
+                item.type() == PlanItem.Type.PROJECT ? entry("Open the project", () -> window.openProject(item.id())) : entry("Move into…", () -> detail.move(item)), entry("Delete…", () -> detail.delete(item)));
         return menu;
     }
 

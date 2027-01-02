@@ -11,13 +11,30 @@ import java.util.List;
  */
 public record PlanItem(long id, Long parentId, Type type, Period period, String title, String description,
                        Long categoryId, LocalDate start, LocalDate due, Priority priority, Status status,
-                       int percent, boolean fromChildren, Repeat repeat, Long notesNode) {
+                       int percent, boolean fromChildren, Repeat repeat, Long notesNode, Details details) {
+
+    /**
+     * What projects need. {@code code} and {@code projectType} belong to a project. {@code goalId} links a task to a goal of its
+     * project and {@code contactId} to a person there. Money is in hundredths, and null when it was not given.
+     */
+    public record Details(String code, String projectType, Long goalId, Long contactId, Long estimated, Long actual) {
+        public static final Details NONE = new Details("", "", null, null, null, null);
+        public Details withCode(String v) { return new Details(v.strip(), projectType, goalId, contactId, estimated, actual); }
+        public Details withProjectType(String v) { return new Details(code, v, goalId, contactId, estimated, actual); }
+        public Details withGoal(Long v) { return new Details(code, projectType, v, contactId, estimated, actual); }
+        public Details withContact(Long v) { return new Details(code, projectType, goalId, v, estimated, actual); }
+        public Details withEstimated(Long v) { return new Details(code, projectType, goalId, contactId, v, actual); }
+        public Details withActual(Long v) { return new Details(code, projectType, goalId, contactId, estimated, v); }
+    }
 
     public enum Type {
-        GOAL("Goal"), PROJECT("Project"), MILESTONE("Milestone"), TASK("Task"), SUBTASK("Subtask");
+        GOAL("Goal"), PROJECT("Project"), MILESTONE("Milestone"), TASK("Task"), SUBTASK("Sub task");
         private final String label;
         Type(String label) { this.label = label; }
         @Override public String toString() { return label; }
+
+        /** Whether a sub task can be inside. */
+        public boolean holdsSubtasks() { return this == TASK || this == SUBTASK; }
 
         /** What is usually added inside this type. */
         public Type child() {
@@ -88,17 +105,19 @@ public record PlanItem(long id, Long parentId, Type type, Period period, String 
 
     public boolean overdue(LocalDate today) { return status.open() && due != null && due.isBefore(today); }
 
-    public PlanItem withType(Type v) { return new PlanItem(id, parentId, v, period, title, description, categoryId, start, due, priority, status, percent, fromChildren, repeat, notesNode); }
-    public PlanItem withPeriod(Period v) { return new PlanItem(id, parentId, type, v, title, description, categoryId, start, due, priority, status, percent, fromChildren, repeat, notesNode); }
-    public PlanItem withTitle(String v) { return new PlanItem(id, parentId, type, period, v, description, categoryId, start, due, priority, status, percent, fromChildren, repeat, notesNode); }
-    public PlanItem withDescription(String v) { return new PlanItem(id, parentId, type, period, title, v, categoryId, start, due, priority, status, percent, fromChildren, repeat, notesNode); }
-    public PlanItem withCategory(Long v) { return new PlanItem(id, parentId, type, period, title, description, v, start, due, priority, status, percent, fromChildren, repeat, notesNode); }
-    public PlanItem withDates(LocalDate from, LocalDate to) { return new PlanItem(id, parentId, type, period, title, description, categoryId, from, to, priority, status, percent, fromChildren, repeat, notesNode); }
-    public PlanItem withPriority(Priority v) { return new PlanItem(id, parentId, type, period, title, description, categoryId, start, due, v, status, percent, fromChildren, repeat, notesNode); }
-    public PlanItem withStatus(Status v) { return new PlanItem(id, parentId, type, period, title, description, categoryId, start, due, priority, v, percent, fromChildren, repeat, notesNode); }
-    public PlanItem withPercent(int v) { return new PlanItem(id, parentId, type, period, title, description, categoryId, start, due, priority, status, v, fromChildren, repeat, notesNode); }
-    public PlanItem withFromChildren(boolean v) { return new PlanItem(id, parentId, type, period, title, description, categoryId, start, due, priority, status, percent, v, repeat, notesNode); }
-    public PlanItem withRepeat(Repeat v) { return new PlanItem(id, parentId, type, period, title, description, categoryId, start, due, priority, status, percent, fromChildren, v, notesNode); }
+    public PlanItem withType(Type v) { return new PlanItem(id, parentId, v, period, title, description, categoryId, start, due, priority, status, percent, fromChildren, repeat, notesNode, details); }
+    public PlanItem withPeriod(Period v) { return new PlanItem(id, parentId, type, v, title, description, categoryId, start, due, priority, status, percent, fromChildren, repeat, notesNode, details); }
+    public PlanItem withTitle(String v) { return new PlanItem(id, parentId, type, period, v, description, categoryId, start, due, priority, status, percent, fromChildren, repeat, notesNode, details); }
+    public PlanItem withDescription(String v) { return new PlanItem(id, parentId, type, period, title, v, categoryId, start, due, priority, status, percent, fromChildren, repeat, notesNode, details); }
+    public PlanItem withCategory(Long v) { return new PlanItem(id, parentId, type, period, title, description, v, start, due, priority, status, percent, fromChildren, repeat, notesNode, details); }
+    public PlanItem withDates(LocalDate from, LocalDate to) { return new PlanItem(id, parentId, type, period, title, description, categoryId, from, to, priority, status, percent, fromChildren, repeat, notesNode, details); }
+    public PlanItem withPriority(Priority v) { return new PlanItem(id, parentId, type, period, title, description, categoryId, start, due, v, status, percent, fromChildren, repeat, notesNode, details); }
+    public PlanItem withStatus(Status v) { return new PlanItem(id, parentId, type, period, title, description, categoryId, start, due, priority, v, percent, fromChildren, repeat, notesNode, details); }
+    public PlanItem withPercent(int v) { return new PlanItem(id, parentId, type, period, title, description, categoryId, start, due, priority, status, v, fromChildren, repeat, notesNode, details); }
+    public PlanItem withFromChildren(boolean v) { return new PlanItem(id, parentId, type, period, title, description, categoryId, start, due, priority, status, percent, v, repeat, notesNode, details); }
+    public PlanItem withRepeat(Repeat v) { return new PlanItem(id, parentId, type, period, title, description, categoryId, start, due, priority, status, percent, fromChildren, v, notesNode, details); }
+
+    public PlanItem withDetails(Details v) { return new PlanItem(id, parentId, type, period, title, description, categoryId, start, due, priority, status, percent, fromChildren, repeat, notesNode, v); }
 
     /** Puts the item in the plan for the day, week, month or year that holds {@code day}. It ends when that period ends. */
     public PlanItem plannedFor(Period in, LocalDate day) { return withPeriod(in).withDates(in.first(day), in.last(day)); }

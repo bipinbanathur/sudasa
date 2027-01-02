@@ -234,4 +234,19 @@ class NewsTest {
         assertTrue(closed.partly() && closed.text().length() < 300 && closed.text().contains("Friday"));
         assertNull(PageReader.read(org.jsoup.Jsoup.parse("<p>Too short</p>")));
     }
+
+    @Test void websitesBelongToACategory() throws Exception {
+        Node india = topic("India");
+        NewsService.Site site = news.save(new NewsService.Site(0, india.id(), "", "www.example.com/news"));
+        assertEquals("example.com", site.title());
+        assertEquals("https://www.example.com/news", site.url());
+        assertThrows(IllegalArgumentException.class, () -> news.save(new NewsService.Site(0, india.id(), "Again", "https://www.example.com/news")));
+        for (String bad : List.of("", "file:///etc/passwd", "javascript:alert(1)", "word")) {
+            assertThrows(IllegalArgumentException.class, () -> news.save(new NewsService.Site(0, india.id(), "x", bad)), bad);
+        }
+        news.save(new NewsService.Site(site.id(), topic("World").id(), "Example", site.url()));
+        assertEquals("Example", news.sites().getFirst().title());
+        app.workspace().delete(topic("World"));
+        assertTrue(news.sites().isEmpty());
+    }
 }

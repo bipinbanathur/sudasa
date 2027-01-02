@@ -117,6 +117,13 @@ public final class Settings {
         put("ai.limit", Double.toString(dollars));
     }
 
+    /** Shown in front of amounts of money. */
+    public String currency() throws SQLException { return get("currency", "₹"); }
+    public void currency(String value) throws SQLException {
+        if (value.strip().length() > 5) throw new IllegalArgumentException("Please use a short sign, such as ₹ or USD.");
+        put("currency", value.strip());
+    }
+
     /** How the plans are laid out. */
     public PlanService.GroupBy planGroups() throws SQLException { return PlanService.GroupBy.valueOf(get("plans.groups", PlanService.GroupBy.NOTHING.name())); }
     public void planGroups(PlanService.GroupBy value) throws SQLException { put("plans.groups", value.name()); }

@@ -39,8 +39,8 @@ class CoreTest {
         return ws.all().stream().filter(n -> parent.id() == (n.parentId() == null ? -1 : n.parentId())).map(Node::title).toList();
     }
 
-    @Test void firstRunCreatesTheFourActivitiesOnce() throws Exception {
-        List<String> expected = List.of("News", "Plans", "Studies & Research", "Social Media Posts");
+    @Test void firstRunCreatesTheActivitiesOnce() throws Exception {
+        List<String> expected = List.of("News", "Projects", "Reference", "Learning", "Social Media Posts");
         assertEquals(expected, ws.all().stream().filter(n -> n.parentId() == null).map(Node::title).toList());
         assertEquals(List.of("Law", "Technology", "Economics"), childrenOf(named("Domains")));
         reopen();
@@ -63,7 +63,7 @@ class CoreTest {
     }
 
     @Test void documentsWithTheSameTitleGetDifferentFiles() throws Exception {
-        Node plans = named("Plans");
+        Node plans = named("Projects");
         assertNotEquals(ws.createDocument(plans, "Same").file(), ws.createDocument(plans, "Same").file());
     }
 
@@ -73,7 +73,7 @@ class CoreTest {
     }
 
     @Test void deleteAndRestoreBringBackOnlyWhatWasDeletedTogether() throws Exception {
-        Node folder = ws.createFolder(named("Plans"), "Trip");
+        Node folder = ws.createFolder(named("Projects"), "Trip");
         Node first = ws.createDocument(folder, "First");
         ws.createDocument(folder, "Second");
         ws.delete(first);
@@ -87,7 +87,7 @@ class CoreTest {
     }
 
     @Test void reorderAndMove() throws Exception {
-        Node plans = named("Plans");
+        Node plans = named("Projects");
         assertEquals(List.of("Daily", "Weekly", "Monthly", "Yearly"), childrenOf(plans));
         ws.reorder(named("Yearly"), -1);
         assertEquals(List.of("Daily", "Weekly", "Yearly", "Monthly"), childrenOf(plans));
@@ -99,7 +99,7 @@ class CoreTest {
         Node doc = ws.createDocument(named("Law"), "Contracts");
         ws.move(named("Law"), plans);
         assertEquals("plans", ws.find(doc.id()).orElseThrow().module());
-        assertEquals("Plans › Law", ws.location(ws.find(doc.id()).orElseThrow()));
+        assertEquals("Projects › Law", ws.location(ws.find(doc.id()).orElseThrow()));
     }
 
     @Test void searchFindsTitlesAndTextIncludingOutsideEdits() throws Exception {
@@ -163,7 +163,7 @@ class CoreTest {
     }
 
     @Test void backupAndRestoreRoundTrip() throws Exception {
-        Node doc = ws.createDocument(named("Plans"), "Goals");
+        Node doc = ws.createDocument(named("Projects"), "Goals");
         ws.documents().write(doc.file(), "before");
         Path zip = app.backup(temp.resolve("out"));
         ws.documents().write(doc.file(), "after");
@@ -261,13 +261,51 @@ class CoreTest {
             old.update(add, 20, null, "news", "ACTIVITY", "News", "news.all", 2);
             old.update(add, 21, 20, "news", "FOLDER", "Kerala", "news.topic", 0);
             old.update("INSERT INTO news_topic(node_id, words) VALUES (21, '')");
+            old.update("INSERT INTO news_source(title, url, topic_id) VALUES ('LiveLaw', 'https://www.livelaw.in/google_feeds.xml', 21), ('Mine', 'https://mine.example/feed', 21)");
+            old.update("INSERT INTO module_seen(id) VALUES ('plans'), ('studies'), ('news')");
         }
         try (Database now = new Database(file)) {
             assertEquals(List.of("Daily", "Weekly", "Monthly", "Yearly", "Plan notes"),
                     now.query("SELECT title FROM node WHERE parent_id = 1 ORDER BY position, id", r -> r.getString(1)));
             assertEquals(List.of("Domains"), now.query("SELECT title FROM node WHERE id = 11", r -> r.getString(1)));
             assertEquals(List.of("/books/law"), now.query("SELECT path FROM study_folder WHERE node_id = 12", r -> r.getString(1)));
+            assertEquals(List.of("Projects", "Reference", "Learning", "News"), now.query("SELECT title FROM node WHERE parent_id IS NULL ORDER BY position, id", r -> r.getString(1)));
+            new Workspace(now, new DocumentStore(temp)).registerModules(ModuleRegistry.standard());
+            assertEquals(1, now.query("SELECT id FROM node WHERE module = 'reference'", r -> r.getLong(1)).size());
+            assertEquals(List.of("LiveLaw https://www.livelaw.in/"), now.query("SELECT title || ' ' || url FROM news_site WHERE topic_id = 21", r -> r.getString(1)));
             assertEquals(List.of("Kerala"), now.query("SELECT words FROM news_topic", r -> r.getString(1)));
         }
+    }
+
+    @Test void savingKeepsTheEncodingAndLineEndsOfAFile() throws Exception {
+        Path old = temp.resolve("old.html");
+        java.nio.charset.Charset windows = java.nio.charset.Charset.forName("windows-1252");
+        Files.write(old, "<p>Café</p>\r\n<p>x</p>".getBytes(windows));
+        String text = DocumentStore.readText(old);
+        assertEquals("<p>Café</p>\r\n<p>x</p>", text);
+        assertNull(DocumentStore.saveChecked(old, text.replace("\r\n", "\n"), "<p>Café ₹ अ</p>\n<p>x</p>"));
+        assertEquals("<p>Café &#8377; &#2309;</p>\r\n<p>x</p>", new String(Files.readAllBytes(old), windows));
+        Path note = Files.writeString(temp.resolve("note.md"), "one");
+        Path kept = DocumentStore.saveChecked(note, "something else", "two");
+        assertEquals("one", Files.readString(kept));
+        assertTrue(kept.toString().endsWith(").md"));
+    }
+
+    @Test void virtualEntriesKeepTheirIdAndParent() throws Exception {
+        Node news = named("News");
+        Node a = Node.virtual(news, Node.Kind.FOLDER, "x", "folder:/a/b");
+        assertEquals(a.id(), Node.virtual(news, Node.Kind.FOLDER, "y", "folder:/a/b").id());
+        assertNotEquals(a.id(), Node.virtual(news, Node.Kind.FOLDER, "x", "folder:/b/a").id());
+        assertEquals(news.id(), Node.virtual(a, Node.Kind.DOCUMENT, "z", "file:/z").parentId());
+        assertTrue(a.isVirtual() && !news.isVirtual());
+    }
+
+    @Test void moneyIsReadAndWritten() {
+        assertEquals(12500050L, Money.parse("₹ 1,25,000.50"));
+        assertEquals("₹1,25,000.50", Money.format(12500050L, "₹"));
+        assertEquals("USD 1,250,000", Money.format(125000000L, "USD"));
+        assertEquals("$999", Money.format(99900L, "$"));
+        assertNull(Money.parse("  "));
+        for (String bad : List.of("-5", "1.234", "many")) assertThrows(IllegalArgumentException.class, () -> Money.parse(bad));
     }
 }

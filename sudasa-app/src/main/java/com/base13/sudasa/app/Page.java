@@ -8,5 +8,8 @@ interface Page {
     /** Called each time the tab is shown. */
     void refresh();
 
+    /** Called when the tab is closed, to let go of what the page holds. */
+    default void closed() { }
+
     default void style(boolean dark, int fontSize) { }
 }

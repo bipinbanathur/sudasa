@@ -79,6 +79,9 @@ final class MainWindow {
             if (page(was) != null) page(was).save();
             tabChanged(now);
         });
+        tabs.getTabs().addListener((javafx.collections.ListChangeListener<Tab>) c -> {
+            while (c.next()) for (Tab t : c.getRemoved()) if (page(t) != null && !tabs.getTabs().contains(t)) page(t).closed();
+        });
         SplitPane split = new SplitPane(tree.view(), tabs);
         split.setDividerPositions(0.22);
         SplitPane.setResizableWithParent(tree.view(), false);
@@ -275,14 +278,101 @@ final class MainWindow {
 
     /** Opens what the tree item stands for: a document, a built-in page or a list of what is inside. */
     void open(Node node) {
-        if (node.isDocument()) openDocument(node);
+        if (node.isVirtual()) openVirtual(node);
+        else if (node.isDocument()) openDocument(node);
         else if (node.view() == null) openFolder(node);
+        else if (node.view().equals(PlansPage.ALL)) openDashboard(null);
+        else if (node.view().equals("reference.all")) openPage("reference.all", "Reference", () -> new ReferencePage(this), ReferencePage::root);
+        else if (node.view().equals(com.base13.sudasa.core.study.StudyService.DOMAINS)) openSettings().select("Learning");
         else if (node.view().equals("studies.topic")) openStudy(node);
         else if (node.view().startsWith("studies.")) openStudyList(node.view());
         else if (node.view().equals(NewsService.BRIEFS)) openBrief();
         else if (node.view().startsWith("news.")) openNews(node);
         else if (node.view().startsWith("social.")) openPosts(node);
         else openPlans(node.view());
+    }
+
+    /** Opens a website, a project, a list of projects or one of the user's own files. */
+    private void openVirtual(Node node) {
+        String view = node.view();
+        String rest = view.substring(view.indexOf(':') + 1);
+        if (view.startsWith("site:")) site(node).ifPresent(s -> openSites(List.of(s)));
+        else if (view.startsWith("file:")) openPath(java.nio.file.Path.of(rest));
+        else if (view.startsWith("project:")) openProject(Long.parseLong(rest));
+        else if (view.startsWith("projects.category:")) openDashboard(Long.valueOf(rest));
+        else if (view.equals("projects.dashboard")) openDashboard(null);
+        else if (view.equals("plans.every")) openPlans(PlansPage.ALL);
+        else if (view.equals(PlansPage.TASKS)) openPlans(PlansPage.TASKS);
+    }
+
+    /** Shows the tab with this key, or makes it. */
+    private <P extends Page> P openPage(String key, String title, java.util.function.Supplier<P> make, java.util.function.Function<P, ? extends javafx.scene.Node> root) {
+        Tab tab = findTab(key);
+        if (tab != null) {
+            choose(tab);
+            @SuppressWarnings("unchecked") P page = (P) page(tab);
+            return page;
+        }
+        P page = make.get();
+        root.apply(page).getProperties().put(Page.class, page);
+        Dialogs.attempt("The appearance could not be applied", () -> page.style(context.settings().theme() == Theme.DARK, context.settings().fontSize()));
+        addTab(key, title, root.apply(page));
+        return page;
+    }
+
+    java.util.Optional<NewsService.Site> site(Node node) {
+        try {
+            return context.news().sites().stream().filter(s -> node.view().equals("site:" + s.id())).findFirst();
+        } catch (java.sql.SQLException e) {
+            Dialogs.error("The website could not be found", e);
+            return java.util.Optional.empty();
+        }
+    }
+
+    private BrowserPage browserPage() { return openPage("news.browser", "News websites", () -> new BrowserPage(this), BrowserPage::root); }
+
+    BrowserPage openSites(List<NewsService.Site> sites) {
+        BrowserPage page = browserPage();
+        Dialogs.attempt("The website could not be opened", () -> page.open(sites, sites.size() == 1 && context.settings().oneTab()));
+        return page;
+    }
+
+    /** Opens every website of a news category, each in its own tab of the browser. */
+    void openSites(Node category) {
+        Dialogs.attempt("The websites could not be opened", () -> {
+            List<NewsService.Site> sites = context.news().sites().stream().filter(s -> s.topicId() == category.id()).toList();
+            if (sites.isEmpty()) status("No websites in " + category.title() + " yet. Add them in Settings, under News.");
+            else openSites(sites);
+        });
+    }
+
+    DashboardPage openDashboard(Long category) {
+        return openPage("projects.category:" + category, category == null ? "Dashboard" : "Projects", () -> new DashboardPage(this, category), DashboardPage::root);
+    }
+
+    ProjectPage openProject(long id) { return openPage("project:" + id, "Project", () -> new ProjectPage(this, id), ProjectPage::root); }
+
+    void tabTitle(Page page, String title) { tabs.getTabs().stream().filter(t -> page(t) == page).forEach(t -> t.setText(title)); }
+
+    void projectDeleted(long id) {
+        tree.refresh();
+        Tab tab = findTab("project:" + id);
+        if (tab != null) tabs.getTabs().remove(tab);
+        if (tabs.getTabs().isEmpty()) openDashboard(null);
+        tabChanged(tabs.getSelectionModel().getSelectedItem());
+    }
+
+    /** Opens a file inside SuDasa if it can show that kind, otherwise in the program Windows uses for it. */
+    void openPath(java.nio.file.Path file) {
+        if (com.base13.sudasa.core.library.FileKind.of(file) == null) openFile(file);
+        else openPage("file:" + file, file.getFileName().toString(), () -> new FilePage(this, file), FilePage::root);
+    }
+
+    /** Shows a document on the page of its domain, where it can be explained. */
+    void study(Node topic, java.nio.file.Path file) {
+        StudyPage page = openStudy(topic);
+        page.view(true);
+        page.reader().show(file);
     }
 
     private record FolderKey(long node) { }
@@ -368,13 +458,6 @@ final class MainWindow {
                 }));
     }
 
-    /** Asks for a name and adds a domain, sub-domain, topic or sub-topic. */
-    void addStudy(Node parent, com.base13.sudasa.core.study.StudyService.Level level) {
-        String what = level.toString().toLowerCase(java.util.Locale.ROOT);
-        Dialogs.ask("Name of the new " + what + (level == com.base13.sudasa.core.study.StudyService.Level.DOMAIN ? "" : " in " + parent.title()), "").ifPresent(name ->
-                Dialogs.attempt("The " + what + " was not added", () -> show(context.studies().add(parent, level, name))));
-    }
-
     private record StudyKey(long topic) { }
 
     StudyPage openStudy(Node topic) {
@@ -398,7 +481,7 @@ final class MainWindow {
             choose(tab);
             return;
         }
-        StudyListPage page = new StudyListPage(this, view);
+        StudyListPage page = new StudyListPage(this);
         page.root().getProperties().put(Page.class, page);
         addTab(view, page.title(), page.root());
     }
@@ -408,7 +491,17 @@ final class MainWindow {
 
     private Stream<Page> pages() { return tabs.getTabs().stream().map(MainWindow::page).filter(java.util.Objects::nonNull); }
 
-    void openPlan(PlanItem item) { openPlans(PlansPage.ALL).reveal(item.id()); }
+    /** Shows an item where it belongs: in its project, or among the tasks without one. */
+    void openPlan(PlanItem item) {
+        Dialogs.attempt("The item could not be opened", () -> {
+            PlanItem now = context.plans().load().get(item.id());
+            PlanItem project = now == null ? null : context.plans().load().project(now);
+            if (now == null) status("That item was deleted");
+            else if (project == null) openPlans(PlansPage.TASKS).reveal(now.id());
+            else if (project.id() == now.id()) openProject(now.id());
+            else openProject(project.id()).reveal(now);
+        });
+    }
 
     private static Page page(Tab tab) {
         return tab != null && tab.getContent() != null
@@ -566,7 +659,7 @@ final class MainWindow {
             @Override protected List<Hit> call() throws Exception {
                 List<Hit> hits = new ArrayList<>();
                 context.plans().search(text, 100).forEach(h -> hits.add(new Hit(h.item().title(),
-                        "Plans · " + h.item().type() + " · " + h.item().status(), h.excerpt(), () -> openPlan(h.item()))));
+                        "Projects · " + h.item().type() + " · " + h.item().status(), h.excerpt(), () -> openPlan(h.item()))));
                 context.workspace().search(text, 200).forEach(h -> hits.add(new Hit(h.node().title(), h.location(), h.excerpt(), () -> show(h.node()))));
                 context.studies().search(text, 50).forEach(e -> {
                     Node topic;
@@ -581,8 +674,8 @@ final class MainWindow {
                     }));
                 });
                 context.news().search(text, 30).forEach(s -> hits.add(new Hit(s.lead().title(), "News · " + String.join(", ", s.publishers()), "", () -> openStory(s))));
-                context.knowledge().search(text, List.of(), 30).forEach(p -> hits.add(new Hit(p.source(), "Your study folders",
-                        p.text().substring(0, Math.min(160, p.text().length())).replaceAll("\\s+", " "), () -> openFile(p.file()))));
+                context.knowledge().search(text, List.of(), 30).forEach(p -> hits.add(new Hit(p.source(), "Your folders",
+                        p.text().substring(0, Math.min(160, p.text().length())).replaceAll("\\s+", " "), () -> openPath(p.file()))));
                 return hits;
             }
         };

@@ -205,7 +205,62 @@ public final class Database implements AutoCloseable {
                     "UPDATE news_topic SET place = 1 WHERE node_id IN (SELECT id FROM node WHERE title IN ('India', 'World'))",
                     "ALTER TABLE news_article ADD COLUMN full_text TEXT NOT NULL DEFAULT ''",
                     // Why the whole text is missing or not complete; null until it has been asked for.
-                    "ALTER TABLE news_article ADD COLUMN full_note TEXT"));
+                    "ALTER TABLE news_article ADD COLUMN full_note TEXT"),
+            List.of("ALTER TABLE plan_item ADD COLUMN code TEXT NOT NULL DEFAULT ''",
+                    "ALTER TABLE plan_item ADD COLUMN project_type TEXT NOT NULL DEFAULT ''",
+                    "ALTER TABLE plan_item ADD COLUMN goal_id INTEGER REFERENCES plan_item(id)",
+                    """
+                    CREATE TABLE project_contact (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        project_id INTEGER NOT NULL REFERENCES plan_item(id),
+                        name TEXT NOT NULL,
+                        type TEXT NOT NULL,
+                        phone TEXT NOT NULL,
+                        mail TEXT NOT NULL,
+                        note TEXT NOT NULL
+                    )""",
+                    "ALTER TABLE plan_item ADD COLUMN contact_id INTEGER REFERENCES project_contact(id) ON DELETE SET NULL",
+                    // Money is kept in hundredths.
+                    "ALTER TABLE plan_item ADD COLUMN estimated INTEGER",
+                    "ALTER TABLE plan_item ADD COLUMN actual INTEGER",
+                    "CREATE TABLE project_option (kind TEXT NOT NULL, name TEXT NOT NULL COLLATE NOCASE, PRIMARY KEY (kind, name))",
+                    "INSERT INTO project_option(kind, name) VALUES ('PROJECT', 'Personal'), ('PROJECT', 'Internal'), ('PROJECT', 'Client'), ('PROJECT', 'Research'), "
+                            + "('CONTACT', 'Client'), ('CONTACT', 'Colleague'), ('CONTACT', 'Supplier'), ('CONTACT', 'Adviser'), ('CONTACT', 'Other')",
+                    "UPDATE node SET title = 'Projects' WHERE view = 'plans.all' AND title = 'Plans'",
+                    "UPDATE node SET title = 'Learning' WHERE view = 'studies.topic' AND kind = 'ACTIVITY' AND title IN ('Studies & Research', 'Studies')",
+                    // Data that is already in use gets Reference just after Projects. New data gets it from ModuleRegistry.
+                    """
+                    UPDATE node SET position = position + 1 WHERE parent_id IS NULL
+                        AND position > COALESCE((SELECT position FROM node WHERE view = 'plans.all' AND deleted_at IS NULL), 1)""",
+                    """
+                    INSERT INTO node(module, kind, title, view, position, created_at, updated_at)
+                    SELECT 'reference', 'ACTIVITY', 'Reference', 'reference.all',
+                        COALESCE((SELECT position FROM node WHERE view = 'plans.all' AND deleted_at IS NULL), 1) + 1, 0, 0
+                    WHERE EXISTS (SELECT 1 FROM module_seen)""",
+                    "INSERT INTO module_seen(id) SELECT 'reference' WHERE EXISTS (SELECT 1 FROM module_seen)",
+                    "CREATE TABLE reference_category (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL COLLATE NOCASE UNIQUE, path TEXT NOT NULL)",
+                    """
+                    CREATE TABLE news_site (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        topic_id INTEGER NOT NULL REFERENCES node(id),
+                        title TEXT NOT NULL,
+                        url TEXT NOT NULL,
+                        UNIQUE (topic_id, url)
+                    )""",
+                    // The websites of the suggested feeds that the user already added.
+                    """
+                    INSERT OR IGNORE INTO news_site(topic_id, title, url)
+                    SELECT s.topic_id, s.title, w.column2 FROM news_source s JOIN (VALUES
+                        ('https://www.thehindu.com/news/national/feeder/default.rss', 'https://www.thehindu.com/news/national/'),
+                        ('https://feeds.bbci.co.uk/news/world/asia/india/rss.xml', 'https://www.bbc.com/news/world/asia/india'),
+                        ('https://www.thehindu.com/news/international/feeder/default.rss', 'https://www.thehindu.com/news/international/'),
+                        ('https://feeds.bbci.co.uk/news/world/rss.xml', 'https://www.bbc.com/news/world'),
+                        ('https://www.thehindu.com/sci-tech/technology/feeder/default.rss', 'https://www.thehindu.com/sci-tech/technology/'),
+                        ('https://feeds.bbci.co.uk/news/technology/rss.xml', 'https://www.bbc.com/news/technology'),
+                        ('https://www.barandbench.com/feed', 'https://www.barandbench.com/'),
+                        ('https://www.livelaw.in/google_feeds.xml', 'https://www.livelaw.in/'),
+                        ('https://www.scobserver.in/feed', 'https://www.scobserver.in/')) w ON w.column1 = s.url
+                    WHERE s.topic_id IS NOT NULL"""));
 
     public static final int SCHEMA_VERSION = MIGRATIONS.size();
 

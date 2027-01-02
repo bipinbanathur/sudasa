@@ -2,7 +2,7 @@
 
 One desktop application in two Maven modules:
 
-- `sudasa-core`: data and rules, no user interface. SQLite (`Database`), the tree (`Workspace`), files (`DocumentStore`), `PlanService` (plans), `StudyService` (topics, questions and answers), `KnowledgeBase` (search in the study folders), `AiService` (Claude, OpenAI or a local model), `NewsService` (sources, stories, briefs), `PostService` (posts and their platform limits), `Settings`, `InstructionFiles`, `BackupService`, `MarkdownRenderer`. `AppContext` opens them together.
+- `sudasa-core`: data and rules, no user interface. SQLite (`Database`), the tree (`Workspace`), files (`DocumentStore`), `PlanService` (projects, goals, tasks, contacts, expenses), `StudyService` (topics, questions and answers), `KnowledgeBase` (search in the study folders), `AiService` (Claude, OpenAI or a local model), `ReferenceService` (categories and their folders), `NewsService` (websites, sources, stories, briefs), `PostService` (posts and their platform limits), `Settings`, `InstructionFiles`, `BackupService`, `MarkdownRenderer`. `AppContext` opens them together.
 - `sudasa-app`: the JavaFX window.
 
 All Java packages start with `com.base13.sudasa`.
@@ -13,14 +13,18 @@ Decisions:
 - **Built-in activities** are listed in `ModuleRegistry`. Adding one there puts it in the tree.
 - **Built-in pages** open from tree items through `node.view`, such as `plans.year`, so a renamed item still works. An item without a page shows what is inside it (`FolderPage`).
 - **Tabs are chosen only through `MainWindow.choose`**, which also saves and closes the others when the user wants a single tab.
+- **The tree also shows things that are not stored as items**: websites, projects, and the user's folders and files. They are `Node.virtual` nodes with a negative id, made in `NavigationTree` and opened in `MainWindow.openVirtual`. Folders are read each time they are opened. Only PDF, Markdown and HTML are listed (`FileKind`).
+- **Files in linked folders are changed only through `FilePage`**, when the user types. Encoding and line ends stay as they were, and the first change puts a copy in `backups`. An HTML file is shown by `HtmlPage.closedOff` without scripts or internet; only what is inside `body` is written back.
+- **`SafeBrowser` is the only place that shows websites.** It removes video, sound and frames from the page, refuses new windows, and uses a temporary folder for cookies. A frame is removed as soon as it appears, but its address may already have been asked for.
+- **Projects, goals and tasks are all `PlanItem`s.** A task points to its goal and contact in `Details`, and `PlanService` makes sure both belong to the same project. Money is in hundredths. An amount entered on an item is used instead of the sum of what is inside it.
 - **What a plan view shows** is decided only in `PlanService.Snapshot.inPeriod`: a view shows only plans of its own period. `Snapshot.arrange` groups them by category, goal, project and so on.
 - **Domains, sub-domains, topics and sub-topics** are ordinary tree folders with a level in `study_topic`. Their linked folders are in `study_folder`; `StudyService.scope` decides which apply, and `AppContext.studyFolders` lists all that are indexed.
-- **Reading in Studies uses no AI.** `StudyReader` shows folders and the indexed text. Only "Learn with AI" and "Ask the teacher" go through `AiService`.
+- **Reading in Learning uses no AI.** `StudyReader` shows folders and the indexed text. Only "Learn with AI" and "Ask the teacher" go through `AiService`.
 - **Schema changes** are appended to `Database.MIGRATIONS`. Released entries never change.
 - **The preview is closed off**: raw HTML is shown as text, and the page can't run scripts or load from the internet.
 - **JavaFX stays level with the newest Java.** Java 26 dropped `jdk.jsobject`, which JavaFX 21 took from the JDK; newer JavaFX brings its own.
 - **The app runs from ordinary jars** on a runtime made with jlink that includes JavaFX. Most libraries here are not Java modules, so a JDK module that one of them needs has to be named in `packaging/package.ps1`.
-- **The study index is separate** (`index/knowledge.db`), is left out of backups and can be rebuilt at any time from the user's folders, which are only read.
+- **The study index is separate** (`index/knowledge.db`), is left out of backups and can be rebuilt at any time from the user's folders, which it only reads.
 - **`AiService` is the only way to a model.** It is off at first, sends nothing until the user asks, keeps the monthly limit and records use. `StudyService.request` builds exactly what is sent, and passages from documents are marked as material, not instructions.
 - **News is collected only from sources the user added**, at the time chosen in Settings. Reports on the same story are grouped by rules, not AI, and unsaved reports are removed after 30 days.
 - **A story is read in full** from the publisher's own page by `PageReader` when the user opens it, if Settings allows it. It never takes text that the publisher marks as for subscribers only; the reason is shown instead.

@@ -138,6 +138,15 @@ public final class StudyService {
         db.update("DELETE FROM study_folder WHERE node_id = ? AND path = ?", topic.id(), folder.toString());
     }
 
+    /** The domain or topic whose linked folder holds the file, the closest one if there are several. */
+    public Optional<Node> topicFor(Path file) throws SQLException {
+        record Link(long node, Path folder) { }
+        Optional<Link> link = db.query("SELECT f.node_id, f.path FROM study_folder f JOIN node n ON n.id = f.node_id WHERE n.deleted_at IS NULL",
+                r -> new Link(r.getLong(1), Path.of(r.getString(2)))).stream().filter(l -> file.startsWith(l.folder()))
+                .max(java.util.Comparator.comparingInt(l -> l.folder().getNameCount()));
+        return link.isEmpty() ? Optional.empty() : workspace.find(link.get().node());
+    }
+
     /** Every linked folder of everything that still exists. */
     public List<Path> linkedFolders() throws SQLException {
         return db.query("SELECT DISTINCT f.path FROM study_folder f JOIN node n ON n.id = f.node_id WHERE n.deleted_at IS NULL", r -> Path.of(r.getString(1)));

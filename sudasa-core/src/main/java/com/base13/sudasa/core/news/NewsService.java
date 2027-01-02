@@ -58,20 +58,23 @@ public final class NewsService {
     }
     public record Collected(int added, int sources, List<String> problems, boolean stopped) { }
     /** A source offered in Settings. Nothing is read from it until the user adds it. */
-    public record Suggestion(String title, String url, String topic) {
+    public record Suggestion(String title, String url, String topic, String website) {
         @Override public String toString() { return title + "  ·  " + topic; }
     }
 
+    /** A news website in a category, opened in SuDasa's own browser. {@code topicId} is the category. */
+    public record Site(long id, long topicId, String title, String url) { }
+
     public static final List<Suggestion> SUGGESTIONS = List.of(
-            new Suggestion("The Hindu, National", "https://www.thehindu.com/news/national/feeder/default.rss", "India"),
-            new Suggestion("BBC News, India", "https://feeds.bbci.co.uk/news/world/asia/india/rss.xml", "India"),
-            new Suggestion("The Hindu, International", "https://www.thehindu.com/news/international/feeder/default.rss", "World"),
-            new Suggestion("BBC News, World", "https://feeds.bbci.co.uk/news/world/rss.xml", "World"),
-            new Suggestion("The Hindu, Technology", "https://www.thehindu.com/sci-tech/technology/feeder/default.rss", "Technology"),
-            new Suggestion("BBC News, Technology", "https://feeds.bbci.co.uk/news/technology/rss.xml", "Technology"),
-            new Suggestion("Bar and Bench", "https://www.barandbench.com/feed", "Law & Governance"),
-            new Suggestion("LiveLaw", "https://www.livelaw.in/google_feeds.xml", "Law & Governance"),
-            new Suggestion("Supreme Court Observer", "https://www.scobserver.in/feed", "Law & Governance"));
+            new Suggestion("The Hindu, National", "https://www.thehindu.com/news/national/feeder/default.rss", "India", "https://www.thehindu.com/news/national/"),
+            new Suggestion("BBC News, India", "https://feeds.bbci.co.uk/news/world/asia/india/rss.xml", "India", "https://www.bbc.com/news/world/asia/india"),
+            new Suggestion("The Hindu, International", "https://www.thehindu.com/news/international/feeder/default.rss", "World", "https://www.thehindu.com/news/international/"),
+            new Suggestion("BBC News, World", "https://feeds.bbci.co.uk/news/world/rss.xml", "World", "https://www.bbc.com/news/world"),
+            new Suggestion("The Hindu, Technology", "https://www.thehindu.com/sci-tech/technology/feeder/default.rss", "Technology", "https://www.thehindu.com/sci-tech/technology/"),
+            new Suggestion("BBC News, Technology", "https://feeds.bbci.co.uk/news/technology/rss.xml", "Technology", "https://www.bbc.com/news/technology"),
+            new Suggestion("Bar and Bench", "https://www.barandbench.com/feed", "Law & Governance", "https://www.barandbench.com/"),
+            new Suggestion("LiveLaw", "https://www.livelaw.in/google_feeds.xml", "Law & Governance", "https://www.livelaw.in/"),
+            new Suggestion("Supreme Court Observer", "https://www.scobserver.in/feed", "Law & Governance", "https://www.scobserver.in/"));
 
     private static final String COLUMNS = "id, publisher, url, title, summary, author, published_at, fetched_at, story_id, source_id, saved, note, tags, explanation, full_text, full_note";
     private static final Duration SAME_STORY = Duration.ofDays(3);
@@ -136,6 +139,31 @@ public final class NewsService {
 
     /** What the source reported stays. */
     public void removeSource(Source s) throws SQLException { db.update("DELETE FROM news_source WHERE id = ?", s.id()); }
+
+    // Websites
+
+    /** The websites of categories that still exist, by name. */
+    public List<Site> sites() throws SQLException {
+        return db.query("SELECT s.id, s.topic_id, s.title, s.url FROM news_site s JOIN node n ON n.id = s.topic_id WHERE n.deleted_at IS NULL ORDER BY s.title COLLATE NOCASE, s.id",
+                r -> new Site(r.getLong(1), r.getLong(2), r.getString(3), r.getString(4)));
+    }
+
+    /** Adds a website to a category when the id is 0, otherwise stores the changes. Nothing is opened. */
+    public Site save(Site site) throws SQLException {
+        String typed = site.url().strip();
+        String url = typed.isEmpty() ? null : Feed.webAddress(typed.matches("(?i)[a-z]+://.*") ? typed : "https://" + typed, "https://x/");
+        if (url == null || java.net.URI.create(url).getHost() == null || !java.net.URI.create(url).getHost().contains(".")) {
+            throw new IllegalArgumentException("Please enter the address of a website, such as https://www.example.com.");
+        }
+        if (sites().stream().anyMatch(s -> s.id() != site.id() && s.topicId() == site.topicId() && s.url().equals(url))) throw new IllegalArgumentException("That website is already in this category.");
+        String title = site.title().isBlank() ? java.net.URI.create(url).getHost().replaceFirst("^www\\.", "") : site.title().strip();
+        long id = site.id();
+        if (id == 0) id = db.insert("INSERT INTO news_site(topic_id, title, url) VALUES (?, ?, ?)", site.topicId(), title, url);
+        else db.update("UPDATE news_site SET topic_id = ?, title = ?, url = ? WHERE id = ?", site.topicId(), title, url, id);
+        return new Site(id, site.topicId(), title, url);
+    }
+
+    public void removeSite(Site site) throws SQLException { db.update("DELETE FROM news_site WHERE id = ?", site.id()); }
 
     // Collecting
 

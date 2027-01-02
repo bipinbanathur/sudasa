@@ -189,7 +189,7 @@ final class StudyReader {
         passages = part.passages();
         preview.update(part.text());
         actions.getChildren().setAll(button("Open the document", () -> {
-            if (Files.exists(shown)) window.openFile(shown);
+            if (Files.exists(shown)) window.openPath(shown);
             else window.status("That document is no longer there");
         }));
         if (part.total() > PART) {

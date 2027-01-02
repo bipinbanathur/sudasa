@@ -112,7 +112,7 @@ final class NewsUpdates {
         VBox box = new VBox(10, new Label("Name"), name, place, new Label("Tags that belong to it, separated by commas. Without any, its name is looked for."), words, bing, note);
         Dialog<ButtonType> dialog = new Dialog<>();
         dialog.setTitle("SuDasa");
-        dialog.setHeaderText(asPlace ? "Follow a place" : "Follow a topic");
+        dialog.setHeaderText("New news category");
         dialog.getDialogPane().setContent(box);
         dialog.getDialogPane().getButtonTypes().setAll(ButtonType.OK, ButtonType.CANCEL);
         javafx.application.Platform.runLater(name::requestFocus);
@@ -122,7 +122,8 @@ final class NewsUpdates {
             window.tree().refresh();
             if (bing.isSelected()) search(made);
             else window.newsChanged();
-            window.status("You now follow " + made.title());
+            window.newsChanged();
+            window.status("Added. Put websites in " + made.title() + " in Settings, under News.");
         });
     }
 

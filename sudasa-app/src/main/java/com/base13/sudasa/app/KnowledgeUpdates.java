@@ -36,7 +36,7 @@ final class KnowledgeUpdates {
             return;
         }
         Dialogs.attempt("The study folders could not be read", () -> {
-            List<Path> folders = window.context().studyFolders();
+            List<Path> folders = window.context().indexedFolders();
             KnowledgeBase knowledge = window.context().knowledge();
             Task<KnowledgeBase.Summary> task = new Task<>() {
                 @Override protected KnowledgeBase.Summary call() throws Exception {

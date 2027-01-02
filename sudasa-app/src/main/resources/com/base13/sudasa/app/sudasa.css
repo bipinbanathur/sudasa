@@ -9,3 +9,9 @@
 .tree-table-row-cell.closed .tree-table-cell { -fx-text-fill: -color-fg-subtle; }
 .label.warning { -fx-text-fill: -color-warning-fg; }
 .tree-table-row-cell.group .tree-table-cell { -fx-font-weight: bold; }
+
+.figure { -fx-background-color: -color-bg-subtle; -fx-background-radius: 6; -fx-padding: 10 16 10 16; }
+.pdf-pages, .pdf-pages .list-cell { -fx-background-color: -color-bg-inset; -fx-border-width: 0; }
+.pdf-page { -fx-background-color: white; -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.25), 5, 0, 0, 1); }
+/* Cells of columns that come back after being hidden lose their own alignment. */
+.tree-table-row-cell .tree-table-cell { -fx-alignment: center-left; }

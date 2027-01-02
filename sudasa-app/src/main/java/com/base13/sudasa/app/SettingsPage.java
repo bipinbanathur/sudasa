@@ -29,7 +29,6 @@ import javafx.util.StringConverter;
 import com.base13.sudasa.core.InstructionFiles;
 import com.base13.sudasa.core.Node;
 import com.base13.sudasa.core.PlanItem;
-import com.base13.sudasa.core.PlanService;
 import com.base13.sudasa.core.Settings;
 import com.base13.sudasa.core.Settings.AiChoice;
 import com.base13.sudasa.core.ai.AiService;
@@ -42,20 +41,27 @@ final class SettingsPage {
     private final TabPane root = new TabPane();
 
     private final NewsSettings news;
+    private final LibrarySettings library;
     private ChangeListener<Boolean> read;
 
     SettingsPage(MainWindow window) {
         this.window = window;
         news = new NewsSettings(window);
+        library = new LibrarySettings(window);
         root.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
         Dialogs.attempt("The settings could not be loaded", () -> root.getTabs().addAll(
-                page("General", general()), page("Knowledge base", knowledge()), page("AI", ai()), page("News", news.content()), page("Instructions", instructions()),
-                page("Plan categories", categories()), page("Output folders", outputs()), page("Backup", backup()), page("Deleted items", deleted())));
+                page("General", general()), page("Knowledge base", knowledge()), page("AI", ai()), page("News", news.content()), page("Projects", new ProjectSettings(window).content()),
+                page("Reference", library.reference()), page("Learning", library.learning()), page("Instructions", instructions()),
+                page("Output folders", outputs()), page("Backup", backup()), page("Deleted items", deleted())));
     }
 
     TabPane root() { return root; }
 
-    void newsChanged() { news.refresh(); }
+    /** Shows what was changed elsewhere while this page was open. */
+    void newsChanged() {
+        news.refresh();
+        library.refresh();
+    }
 
     void select(String title) {
         root.getTabs().stream().filter(t -> t.getText().equals(title)).findFirst().ifPresent(root.getSelectionModel()::select);
@@ -70,7 +76,7 @@ final class SettingsPage {
         return new Tab(title, scroll);
     }
 
-    private static Label note(String text) {
+    static Label note(String text) {
         Label label = new Label(text);
         label.setWrapText(true);
         label.setMaxWidth(720);
@@ -78,7 +84,7 @@ final class SettingsPage {
         return label;
     }
 
-    private static Button button(String text, Runnable action) {
+    static Button button(String text, Runnable action) {
         Button b = new Button(text);
         b.setMinWidth(javafx.scene.layout.Region.USE_PREF_SIZE);
         b.setOnAction(e -> action.run());
@@ -165,7 +171,7 @@ final class SettingsPage {
         showProblems(problems);
         read = (o, a, is) -> { if (!is) showProblems(problems); };
         window.knowledge().running().addListener(new WeakChangeListener<>(read));
-        return new VBox(12, note("Folders that hold your study material. You can also link folders to a single domain or topic, on its own page in Studies. SuDasa reads them where they are and never changes them. "
+        return new VBox(12, note("More folders to search when you look something up in Learning. The folders of your domains, under Learning, and of Reference are searched already and need not be added here. SuDasa only reads these folders. "
                 + "It can search PDF, Word, PowerPoint, web page and text files. New and changed files are picked up each time SuDasa starts."),
                 list, new HBox(8, add, remove, update), status, problems);
     }
@@ -189,7 +195,7 @@ final class SettingsPage {
         aiDetails(settings().aiChoice(), details);
         HBox row = new HBox(16, new Label("Who helps you"), who);
         row.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
-        return new VBox(16, note("Claude, OpenAI or a model on this computer can teach you in Studies, explain news and write drafts of posts. Nothing is sent until you ask, "
+        return new VBox(16, note("Claude, OpenAI or a model on this computer can teach you in Learning, explain news and write drafts of posts. Nothing is sent until you ask, "
                 + "and you see what goes along first. Searching your documents and collecting news never use AI."), row, details);
     }
 
@@ -411,67 +417,26 @@ final class SettingsPage {
         list.setPrefHeight(200);
         ListView<PlanItem> plans = new ListView<>();
         plans.setPrefHeight(200);
-        plans.setPlaceholder(new Label("No deleted plans"));
+        plans.setPlaceholder(new Label("No deleted projects or tasks"));
         plans.setCellFactory(v -> new ListCell<>() {
             @Override protected void updateItem(PlanItem i, boolean empty) {
                 super.updateItem(i, empty);
                 setText(empty || i == null ? null : i.type() + ": " + i.title());
             }
         });
-        Runnable reloadPlans = () -> Dialogs.attempt("The deleted plans could not be loaded",
+        Runnable reloadPlans = () -> Dialogs.attempt("The deleted projects and tasks could not be loaded",
                 () -> plans.getItems().setAll(window.context().plans().deleted()));
         reloadPlans.run();
         root.getSelectionModel().selectedItemProperty().addListener((o, a, b) -> reloadPlans.run());
         root.sceneProperty().addListener((o, a, b) -> { if (b != null) reloadPlans.run(); });
-        Button restorePlan = button("Restore", () -> Dialogs.attempt("The plan was not restored", () -> {
+        Button restorePlan = button("Restore", () -> Dialogs.attempt("It was not restored", () -> {
             window.context().plans().restore(plans.getSelectionModel().getSelectedItem());
             reloadPlans.run();
+            window.tree().refresh();
         }));
         restorePlan.disableProperty().bind(plans.getSelectionModel().selectedItemProperty().isNull());
-        return new VBox(12, note("Deleted activities, documents and plans stay here until you restore them."),
-                list, restore, new Label("Plans"), plans, restorePlan);
-    }
-
-    private VBox categories() throws Exception {
-        ListView<PlanService.Category> list = new ListView<>();
-        list.setPrefHeight(260);
-        list.setPlaceholder(new Label("No categories"));
-        Dialogs.Action reload = () -> list.getItems().setAll(window.context().plans().categories());
-        reload.run();
-        Button add = button("Add category…", () -> Dialogs.ask("Name of the new category", "").ifPresent(name ->
-                Dialogs.attempt("The category was not added", () -> {
-                    window.context().plans().addCategory(null, name);
-                    reload.run();
-                })));
-        Button inside = button("Add sub-category…", () -> {
-            var parent = list.getSelectionModel().getSelectedItem();
-            Dialogs.ask("New sub-category in " + parent.path().split(" › ")[0], "").ifPresent(name ->
-                    Dialogs.attempt("The sub-category was not added", () -> {
-                        window.context().plans().addCategory(parent, name);
-                        reload.run();
-                    }));
-        });
-        Button rename = button("Rename…", () -> {
-            var chosen = list.getSelectionModel().getSelectedItem();
-            Dialogs.ask("Rename " + chosen.path(), chosen.name()).ifPresent(name ->
-                    Dialogs.attempt("The category was not renamed", () -> {
-                        window.context().plans().renameCategory(chosen, name);
-                        reload.run();
-                    }));
-        });
-        Button delete = button("Delete…", () -> {
-            var chosen = list.getSelectionModel().getSelectedItem();
-            if (Dialogs.confirm("Delete " + chosen.path() + "?", chosen.parentId() == null
-                    ? "Its sub-categories go too. The plans in it are kept, without a category. This can't be undone."
-                    : "The plans in it move to the category above. This can't be undone.", "Delete")) {
-                Dialogs.attempt("The category was not deleted", () -> {
-                    window.context().plans().deleteCategory(chosen);
-                    reload.run();
-                });
-            }
-        });
-        for (Button b : new Button[] {inside, rename, delete}) b.disableProperty().bind(list.getSelectionModel().selectedItemProperty().isNull());
-        return new VBox(12, note("Categories and sub-categories for your plans."), list, new HBox(8, add, inside, rename, delete));
+        return new VBox(12, note("Deleted activities, documents, projects and tasks stay here until you restore them."),
+                list, restore, new Label("Projects and tasks"), plans, restorePlan);
     }
 
     private void reload(ListView<Node> list) {

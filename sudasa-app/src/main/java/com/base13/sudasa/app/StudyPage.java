@@ -75,7 +75,6 @@ final class StudyPage implements Page {
     private final Button stop = button("Stop", this::stop);
     private final Hyperlink setUp = new Hyperlink();
     private final Label level = new Label();
-    private final MenuButton add = menu("Add inside");
     private final MenuButton folders = menu("Folders");
     private final ToggleButton read = new ToggleButton("Read");
     private final ToggleButton questions = new ToggleButton("Questions and answers");
@@ -121,7 +120,7 @@ final class StudyPage implements Page {
         names.setAlignment(Pos.BASELINE_LEFT);
         FlowPane tools = row(new HBox(read, questions), learn, menu("Learn in my own chat", item("Copy the lesson request for Claude or ChatGPT", () -> window.ai().copy(() -> request(lesson(), lessonPassages()))),
                 item("Paste the answer", () -> window.ai().paste(() -> request(lesson(), lessonPassages()), (text, by) -> learned(topic, lesson(), lessonPassagesOrNone(), text, by)))),
-                add, folders, button("Teaching instructions", this::openInstructions));
+                folders, button("Teaching instructions", this::openInstructions));
 
         question.setPromptText("What do you want to study?  (Ctrl+Enter finds it in your documents)");
         question.setWrapText(true);
@@ -195,6 +194,12 @@ final class StudyPage implements Page {
         root.setCenter(reading ? reader.root() : answers);
     }
 
+    /** Where to look: the folders of this topic, or all study folders. Folders of Reference are left out. */
+    private List<Path> scope() throws java.sql.SQLException {
+        List<Path> here = studies().scope(topic);
+        return here.isEmpty() ? window.context().studyFolders() : here;
+    }
+
     private interface Passages { List<Passage> find() throws Exception; }
 
     private String lesson() {
@@ -207,7 +212,7 @@ final class StudyPage implements Page {
 
     /** What the user's own documents say on the topic, to go along with the request for a lesson. */
     private List<Passage> lessonPassages() throws Exception {
-        return window.context().knowledge().search(topic.title(), studies().scope(topic), 8);
+        return window.context().knowledge().search(topic.title(), scope(), 8);
     }
 
     private List<Passage> lessonPassagesOrNone() {
@@ -255,21 +260,20 @@ final class StudyPage implements Page {
     void link(Path folder) throws Exception {
         studies().link(topic, folder.toString());
         refresh();
+        window.tree().refresh();
         window.knowledge().start();
-        window.status("Linked. SuDasa only reads this folder.");
+        window.status("Linked. Its documents are in the tree under " + topic.title() + ".");
     }
 
     private void fillMenus() throws Exception {
         StudyService.Level here = studies().level(topic);
         level.setText(here == null ? "" : here.toString());
-        add.getItems().clear();
-        for (StudyService.Level l : here == null ? List.of(StudyService.Level.DOMAIN) : here.inside()) add.getItems().add(item(l + "…", () -> window.addStudy(topic, l)));
-        add.setText(here == null ? "Add" : "Add inside");
         folders.getItems().setAll(item("Link a folder…", this::chooseFolder));
         for (Path p : studies().folders(topic)) {
             folders.getItems().add(item("Unlink " + p, () -> {
                 if (Dialogs.attempt("The folder was not unlinked", () -> studies().unlink(topic, p))) {
                     refresh();
+                    window.tree().refresh();
                     window.knowledge().start();
                 }
             }));
@@ -345,7 +349,7 @@ final class StudyPage implements Page {
         view(false);
         List<Path> in;
         try {
-            in = place.getValue() == null || place.getValue().path().isEmpty() ? studies().scope(topic) : place.getValue().path().equals("*") ? List.of() : List.of(Path.of(place.getValue().path()));
+            in = place.getValue() == null || place.getValue().path().isEmpty() ? scope() : place.getValue().path().equals("*") ? window.context().studyFolders() : List.of(Path.of(place.getValue().path()));
         } catch (java.sql.SQLException e) {
             Dialogs.error("The search did not finish", e);
             return;
@@ -386,7 +390,7 @@ final class StudyPage implements Page {
             }
             Hyperlink open = new Hyperlink("Open the document");
             open.setOnAction(e -> {
-                if (Files.exists(p.file())) window.openFile(p.file());
+                if (Files.exists(p.file())) window.openPath(p.file());
                 else window.status("That document is no longer there");
             });
             links.getChildren().add(open);

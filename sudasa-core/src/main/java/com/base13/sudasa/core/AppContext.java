@@ -32,6 +32,7 @@ public final class AppContext implements AutoCloseable {
     private PlanService plans;
     private StudyService studies;
     private NewsService news;
+    private com.base13.sudasa.core.library.ReferenceService reference;
     private PostService posts;
     private AiService ai;
     private final KnowledgeBase knowledge;
@@ -78,6 +79,7 @@ public final class AppContext implements AutoCloseable {
             instructions = i;
             studies = new StudyService(opened, w, i);
             news = new NewsService(opened, w, i);
+            reference = new com.base13.sudasa.core.library.ReferenceService(opened);
             posts = new PostService(opened, w, i, settings);
             ai = new AiService(opened, settings, new Secrets(paths.secrets()));
         } catch (IOException | SQLException | RuntimeException e) {
@@ -90,6 +92,7 @@ public final class AppContext implements AutoCloseable {
     public Workspace workspace() { return workspace; }
     public StudyService studies() { return studies; }
     public NewsService news() { return news; }
+    public com.base13.sudasa.core.library.ReferenceService reference() { return reference; }
     public PostService posts() { return posts; }
     public AiService ai() { return ai; }
     public KnowledgeBase knowledge() { return knowledge; }
@@ -102,6 +105,13 @@ public final class AppContext implements AutoCloseable {
         java.util.Set<Path> all = new java.util.LinkedHashSet<>();
         settings.knowledgeFolders().forEach(f -> all.add(Path.of(f.path())));
         all.addAll(studies.linkedFolders());
+        return java.util.List.copyOf(all);
+    }
+
+    /** Every folder whose documents can be searched: the study folders and those of Reference. */
+    public java.util.List<Path> indexedFolders() throws SQLException {
+        java.util.Set<Path> all = new java.util.LinkedHashSet<>(studyFolders());
+        reference.categories().forEach(c -> all.add(c.folder()));
         return java.util.List.copyOf(all);
     }
 

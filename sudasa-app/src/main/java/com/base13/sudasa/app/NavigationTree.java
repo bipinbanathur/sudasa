@@ -7,6 +7,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.nio.file.Path;
+import javafx.concurrent.Task;
 import javafx.scene.control.ChoiceDialog;
 import javafx.scene.control.ContextMenu;
 import javafx.scene.control.MenuItem;
@@ -20,8 +22,12 @@ import javafx.scene.input.KeyCode;
 import javafx.scene.input.MouseButton;
 import com.base13.sudasa.core.MarkdownRenderer;
 import com.base13.sudasa.core.Node;
+import com.base13.sudasa.core.PlanItem;
+import com.base13.sudasa.core.PlanService;
 import com.base13.sudasa.core.Workspace;
+import com.base13.sudasa.core.library.FileKind;
 import com.base13.sudasa.core.news.NewsService;
+import com.base13.sudasa.core.news.NewsService.Site;
 import com.base13.sudasa.core.study.StudyService;
 
 /** The left pane: every activity, sub-activity and document. */
@@ -32,6 +38,9 @@ final class NavigationTree {
     }
 
     private final MainWindow window;
+    /** What is open, by id. It stays when the tree is built again, also for folders that are read later. */
+    private final Set<Long> open = new HashSet<>();
+    private long wanted = -1;
     private final TreeView<Node> view = new TreeView<>(new TreeItem<>());
 
     NavigationTree(MainWindow window) {
@@ -42,7 +51,8 @@ final class NavigationTree {
         view.setOnKeyPressed(e -> {
             Node node = selected();
             if (node == null) return;
-            if (e.getCode() == KeyCode.ENTER) window.open(node);
+            if (e.getCode() == KeyCode.ENTER) activate(view.getSelectionModel().getSelectedItem());
+            else if (node.isVirtual()) return;
             else if (e.getCode() == KeyCode.F2) rename(node);
             else if (e.getCode() == KeyCode.DELETE) delete(node);
             else return;
@@ -65,21 +75,25 @@ final class NavigationTree {
 
     void refresh(long selectId) {
         Dialogs.attempt("The activities could not be loaded", () -> {
-            Set<Long> expanded = new HashSet<>();
-            collectExpanded(view.getRoot(), expanded);
             boolean first = view.getRoot().getChildren().isEmpty();
+            wanted = selectId;
             TreeItem<Node> root = new TreeItem<>();
             List<Node> nodes = workspace().all();
-            Map<Long, TreeItem<Node>> items = new HashMap<>();
-            for (Node n : nodes) items.put(n.id(), new TreeItem<>(n, Icons.of(n.kind())));
-            for (Node n : nodes) {
-                TreeItem<Node> item = items.get(n.id());
-                item.setExpanded(expanded.contains(n.id()) || first && n.parentId() == null);
-                TreeItem<Node> parent = n.parentId() == null ? root : items.get(n.parentId());
-                if (parent != null) parent.getChildren().add(item);
+            if (first) nodes.stream().filter(n -> n.parentId() == null).forEach(n -> open.add(n.id()));
+            Map<Long, List<Node>> inside = new HashMap<>();
+            for (Node n : nodes) inside.computeIfAbsent(n.parentId() == null ? -1 : n.parentId(), k -> new ArrayList<>()).add(n);
+            // Domains are listed directly in Learning.
+            Node domains = nodes.stream().filter(n -> StudyService.DOMAINS.equals(n.view())).findFirst().orElse(null);
+            if (domains != null && inside.containsKey(domains.parentId())) {
+                List<Node> beside = inside.get(domains.parentId());
+                int at = beside.indexOf(domains);
+                beside.remove(at);
+                beside.addAll(at, inside.getOrDefault(domains.id(), List.of()));
             }
+            Map<Long, List<Site>> sites = window.context().news().sites().stream().collect(java.util.stream.Collectors.groupingBy(Site::topicId));
+            for (Node n : inside.getOrDefault(-1L, List.of())) root.getChildren().add(stored(n, inside, sites));
             view.setRoot(root);
-            TreeItem<Node> target = items.get(selectId);
+            TreeItem<Node> target = find(root, selectId);
             if (target != null) {
                 for (TreeItem<Node> p = target.getParent(); p != null; p = p.getParent()) p.setExpanded(true);
                 view.getSelectionModel().select(target);
@@ -87,9 +101,135 @@ final class NavigationTree {
         });
     }
 
-    private static void collectExpanded(TreeItem<Node> item, Set<Long> into) {
-        if (item.getValue() != null && item.isExpanded()) into.add(item.getValue().id());
-        item.getChildren().forEach(c -> collectExpanded(c, into));
+    private static TreeItem<Node> find(TreeItem<Node> from, long id) {
+        if (from.getValue() != null && from.getValue().id() == id) return from;
+        for (TreeItem<Node> c : from.getChildren()) {
+            TreeItem<Node> found = find(c, id);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    private TreeItem<Node> item(Node n) { return remember(new TreeItem<>(n, Icons.of(n))); }
+
+    private TreeItem<Node> remember(TreeItem<Node> item) {
+        long id = item.getValue().id();
+        item.setExpanded(open.contains(id));
+        item.expandedProperty().addListener((o, was, is) -> { if (is) open.add(id); else open.remove(id); });
+        return item;
+    }
+
+    /** A stored entry, with what belongs in it that is kept elsewhere: websites, projects, and folders on the computer. */
+    private TreeItem<Node> stored(Node n, Map<Long, List<Node>> inside, Map<Long, List<Site>> sites) throws Exception {
+        List<TreeItem<Node>> children = new ArrayList<>();
+        List<Node> own = inside.getOrDefault(n.id(), List.of());
+        if (PlansPage.ALL.equals(n.view())) {
+            addProjects(n, children);
+            TreeItem<Node> dates = item(Node.virtual(n, Node.Kind.FOLDER, "By date", "projects.dates"));
+            for (Node p : own) if (isPeriod(p)) dates.getChildren().add(stored(p, inside, sites));
+            dates.getChildren().add(item(Node.virtual(n, Node.Kind.FOLDER, "Everything", "plans.every")));
+            children.add(dates);
+        }
+        for (Node c : own) if (!PlansPage.ALL.equals(n.view()) || !isPeriod(c)) children.add(stored(c, inside, sites));
+        if (NewsService.TOPIC.equals(n.view())) {
+            for (Site s : sites.getOrDefault(n.id(), List.of())) children.add(item(Node.virtual(n, Node.Kind.DOCUMENT, s.title(), "site:" + s.id())));
+        }
+        if ("reference.all".equals(n.view())) {
+            for (var c : window.context().reference().categories()) {
+                children.add(remember(new FolderItem(Node.virtual(n, Node.Kind.FOLDER, c.name(), "reference:" + c.id()), c.folder(), List.of())));
+            }
+        }
+        List<Path> linked = StudyService.TOPIC.equals(n.view()) && n.kind() == Node.Kind.FOLDER ? window.context().studies().folders(n) : List.of();
+        if (linked.size() == 1) return remember(new FolderItem(n, linked.getFirst(), children));
+        for (Path p : linked) children.add(remember(new FolderItem(Node.virtual(n, Node.Kind.FOLDER, name(p), "folder:" + p), p, List.of())));
+        TreeItem<Node> item = item(n);
+        item.getChildren().setAll(children);
+        return item;
+    }
+
+    private static boolean isPeriod(Node n) { return n.view() != null && n.view().matches("plans\\.(day|week|month|year)"); }
+
+    private static String name(Path p) { return p.getFileName() == null ? p.toString() : p.getFileName().toString(); }
+
+    /** The dashboard, then the projects in their categories, then the tasks without a project. */
+    private void addProjects(Node top, List<TreeItem<Node>> into) throws Exception {
+        PlanService plans = window.context().plans();
+        List<PlanItem> projects = plans.load().projects().stream().sorted(java.util.Comparator.comparing(p -> !p.status().open())).toList();
+        into.add(item(Node.virtual(top, Node.Kind.FOLDER, "Dashboard", "projects.dashboard")));
+        Map<Long, TreeItem<Node>> categories = new HashMap<>();
+        List<PlanService.Category> all = plans.categories();
+        for (PlanService.Category c : all) {
+            TreeItem<Node> item = item(Node.virtual(top, Node.Kind.FOLDER, c.name(), "projects.category:" + c.id()));
+            categories.put(c.id(), item);
+            if (c.parentId() == null) into.add(item);
+            else categories.get(c.parentId()).getChildren().add(item);
+        }
+        TreeItem<Node> none = item(Node.virtual(top, Node.Kind.FOLDER, "No category", "projects.category:" + DashboardPage.NO_CATEGORY));
+        for (PlanItem p : projects) {
+            categories.getOrDefault(p.categoryId() == null ? -1L : p.categoryId(), none).getChildren().add(item(Node.virtual(top, Node.Kind.DOCUMENT, p.title(), "project:" + p.id())));
+        }
+        if (!none.getChildren().isEmpty()) into.add(none);
+        into.add(item(Node.virtual(top, Node.Kind.FOLDER, "Tasks", PlansPage.TASKS)));
+    }
+
+    /** Opens and shows an entry that is not stored, such as a category of Reference. */
+    void expand(String view) {
+        TreeItem<Node> item = findView(this.view.getRoot(), view);
+        if (item == null) return;
+        for (TreeItem<Node> p = item; p != null; p = p.getParent()) p.setExpanded(true);
+        this.view.getSelectionModel().select(item);
+        this.view.scrollTo(Math.max(0, this.view.getRow(item) - 3));
+    }
+
+    TreeItem<Node> findView(TreeItem<Node> from, String view) {
+        if (from.getValue() != null && view.equals(from.getValue().view())) return from;
+        for (TreeItem<Node> c : from.getChildren()) {
+            TreeItem<Node> found = findView(c, view);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    /** An entry that also holds a folder on the computer. The folder is read each time the entry is opened, so new files appear. */
+    private final class FolderItem extends TreeItem<Node> {
+        private final Path folder;
+        private final List<TreeItem<Node>> first;
+        private boolean empty;
+
+        FolderItem(Node node, Path folder, List<TreeItem<Node>> first) {
+            super(node, Icons.of(node));
+            this.folder = folder;
+            this.first = first;
+            getChildren().setAll(first);
+            expandedProperty().addListener((o, was, is) -> { if (is) read(); });
+        }
+
+        @Override public boolean isLeaf() { return empty && first.isEmpty(); }
+
+        private void read() {
+            Task<List<FileKind.Entry>> task = new Task<>() {
+                @Override protected List<FileKind.Entry> call() throws Exception { return FileKind.list(folder); }
+            };
+            task.setOnSucceeded(e -> {
+                List<TreeItem<Node>> all = new ArrayList<>(first);
+                for (FileKind.Entry f : task.getValue()) {
+                    // Files that are still there keep their entry, so that what is open inside them stays.
+                    String key = (f.folder() ? "folder:" : "file:") + f.path();
+                    TreeItem<Node> known = getChildren().stream().filter(c -> key.equals(c.getValue().view())).findFirst().orElse(null);
+                    Node node = Node.virtual(getValue(), f.folder() ? Node.Kind.FOLDER : Node.Kind.DOCUMENT, name(f.path()), key);
+                    all.add(known != null ? known : f.folder() ? remember(new FolderItem(node, f.path(), List.of())) : item(node));
+                }
+                empty = all.isEmpty();
+                if (!all.equals(getChildren())) getChildren().setAll(all);
+                if (empty) window.status("No PDF, Markdown or HTML files in " + folder);
+                for (TreeItem<Node> c : all) if (c.getValue().id() == wanted) view.getSelectionModel().select(c);
+            });
+            task.setOnFailed(e -> {
+                setExpanded(false);
+                window.status("This folder could not be opened: " + folder);
+            });
+            window.start("tree-folder", task);
+        }
     }
 
     private Workspace workspace() { return window.context().workspace(); }
@@ -112,7 +252,7 @@ final class NavigationTree {
             return;
         }
         Dialogs.attempt("The document was not added", () -> {
-            Node parent = node.isDocument() ? workspace().find(node.parentId()).orElseThrow() : node;
+            Node parent = node.isDocument() || node.isVirtual() ? workspace().find(node.parentId()).orElseThrow() : node;
             newDocument(parent);
         });
     }
@@ -180,8 +320,47 @@ final class NavigationTree {
         return item;
     }
 
-    private ContextMenu menu(Node node) {
+    /** Folders open and close in the tree. Everything else is shown on the right. */
+    private void activate(TreeItem<Node> item) {
+        String v = item.getValue().view();
+        if (v != null && (v.startsWith("folder:") || v.startsWith("reference:") || v.equals("projects.dates"))) item.setExpanded(!item.isExpanded());
+        else window.open(item.getValue());
+    }
+
+    private static String rest(Node node) { return node.view().substring(node.view().indexOf(':') + 1); }
+
+    private ContextMenu virtualMenu(Node node) {
         ContextMenu menu = new ContextMenu();
+        String v = node.view();
+        if (v.startsWith("folder:") || v.startsWith("reference:") || v.startsWith("file:")) {
+            if (v.startsWith("file:")) menu.getItems().addAll(item("Open", () -> window.open(node)), item("Open in its own program", () -> window.openFile(Path.of(rest(node)))));
+            if (v.startsWith("folder:")) menu.getItems().add(item("Show the folder in Windows", () -> window.openFile(Path.of(rest(node)))));
+            if (v.startsWith("reference:")) menu.getItems().add(item("Change the category or folder…", () -> window.openSettings().select("Reference")));
+            return menu;
+        }
+        menu.getItems().add(item("Open", () -> window.open(node)));
+        if (v.startsWith("site:")) {
+            menu.getItems().addAll(item("Open in my browser", () -> window.site(node).ifPresent(s -> window.openLink(s.url()))), item("Change websites…", () -> window.openSettings().select("News")));
+        } else if (v.startsWith("project:")) {
+            menu.getItems().add(item("Delete…", () -> Dialogs.attempt("The project was not deleted", () -> {
+                var project = window.context().plans().find(Long.parseLong(rest(node)));
+                if (project.isEmpty() || !Dialogs.confirm("Delete " + node.title() + "?", "Its goals and tasks go too. You can bring it back from Settings, under Deleted items.", "Delete")) return;
+                window.context().plans().delete(project.get());
+                window.projectDeleted(project.get().id());
+            })));
+        } else if (v.startsWith("projects.")) {
+            Long category = v.startsWith("projects.category:") ? Long.valueOf(rest(node)) : null;
+            menu.getItems().addAll(item("New project…", () -> DashboardPage.newProject(window, category)), item("Change categories and types…", () -> window.openSettings().select("Projects")));
+        }
+        return menu;
+    }
+
+    private ContextMenu menu(Node node) {
+        if (node.isVirtual()) return virtualMenu(node);
+        ContextMenu menu = new ContextMenu();
+        if (NewsService.TOPIC.equals(node.view())) {
+            menu.getItems().addAll(item("Open all its websites", () -> window.openSites(node)), item("Add or change websites…", () -> window.openSettings().select("News")));
+        }
         if (!node.isDocument()) menu.getItems().add(item("Open", () -> window.open(node)));
         if (node.isDocument()) {
             menu.getItems().addAll(item("Open", () -> window.openDocument(node)), item("Copy link", () -> {
@@ -206,16 +385,13 @@ final class NavigationTree {
 
     /** What can be added in this place, in the words that fit it. */
     private List<MenuItem> additions(Node node) {
-        try {
-            var studies = window.context().studies();
-            if (StudyService.DOMAINS.equals(node.view())) return List.of(item("New domain…", () -> window.addStudy(node, StudyService.Level.DOMAIN)));
-            StudyService.Level level = studies.level(node);
-            if (level != null) return level.inside().stream().map(l -> item("New " + l.toString().toLowerCase(java.util.Locale.ROOT) + "…", () -> window.addStudy(node, l))).toList();
-        } catch (java.sql.SQLException e) {
-            // The general entry below still works.
+        if (PlansPage.ALL.equals(node.view())) {
+            return List.of(item("New project…", () -> DashboardPage.newProject(window, null)), item("New sub-activity…", () -> newFolder(node)));
         }
+        if (StudyService.TOPIC.equals(node.view())) return List.of(item("Change domains and folders…", () -> window.openSettings().select("Learning")));
+        if ("reference.all".equals(node.view())) return List.of(item("Choose categories and folders…", () -> window.openSettings().select("Reference")));
         if (NewsService.ALL.equals(node.view())) {
-            return List.of(item("Follow a new topic…", () -> window.news().follow(false)), item("Follow a new place…", () -> window.news().follow(true)));
+            return List.of(item("New category…", () -> window.news().follow(false)));
         }
         return List.of(item("New sub-activity…", () -> newFolder(node)));
     }
@@ -224,7 +400,7 @@ final class NavigationTree {
         Cell() {
             setOnMouseClicked(e -> {
                 if (isEmpty() || e.getButton() != MouseButton.PRIMARY || e.getTarget() instanceof javafx.scene.Node n && inArrow(n)) return;
-                window.open(getItem());
+                activate(getTreeItem());
             });
         }
 

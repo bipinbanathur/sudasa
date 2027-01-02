@@ -13,10 +13,11 @@ public final class ModuleRegistry {
                     new ActivityModule.Folder("Daily Briefings", "news.briefs"), new ActivityModule.Folder("World", "news.topic"),
                     new ActivityModule.Folder("India", "news.topic"), new ActivityModule.Folder("Technology", "news.topic"),
                     new ActivityModule.Folder("Law & Governance", "news.topic"), new ActivityModule.Folder("Saved Articles", "news.saved"))),
-            new Basic("plans", "Plans", "plans.all", List.of(
+            new Basic("plans", "Projects", "plans.all", List.of(
                     new ActivityModule.Folder("Daily", "plans.day"), new ActivityModule.Folder("Weekly", "plans.week"),
                     new ActivityModule.Folder("Monthly", "plans.month"), new ActivityModule.Folder("Yearly", "plans.year"))),
-            new Basic("studies", "Studies & Research", "studies.topic", List.of(
+            new Basic("reference", "Reference", "reference.all", List.of()),
+            new Basic("studies", "Learning", "studies.topic", List.of(
                     new ActivityModule.Folder("Domains", "studies.subjects"), new ActivityModule.Folder("Domains/Law", "studies.topic"),
                     new ActivityModule.Folder("Domains/Technology", "studies.topic"), new ActivityModule.Folder("Domains/Economics", "studies.topic"),
                     new ActivityModule.Folder("Research Notes", null), new ActivityModule.Folder("Questions", "studies.questions"))),

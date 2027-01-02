@@ -157,7 +157,7 @@ class WindowTest {
     @Test void settingsPagesAndDarkTheme() throws Exception {
         app.settings().addKnowledgeFolder(Files.createDirectories(temp.resolve("Law notes")).toString());
         SettingsPage page = fx(() -> window.openSettings());
-        for (int i = 0; i < 9; i++) {
+        for (int i = 0; i < page.root().getTabs().size(); i++) {
             int index = i;
             fx(() -> { page.root().getSelectionModel().select(index); return null; });
             shot("settings-" + i);
@@ -183,7 +183,7 @@ class WindowTest {
         app.settings().oneTab(true);
         fx(() -> { window.open(doc); current().source().setText("Not saved yet"); return null; });
         assertEquals(List.of("Reading list"), titles());
-        for (String title : List.of("News", "Plans", "Domains", "Law", "Blogs", "Research Notes")) {
+        for (String title : List.of("News", "Projects", "Domains", "Law", "Blogs", "Research Notes")) {
             fx(() -> { window.open(node(title)); return null; });
             assertEquals(1, titles().size(), title);
         }
@@ -278,11 +278,11 @@ class WindowTest {
         shot("home-plans");
 
         fx(() -> { window.openPlan(late); return null; });
-        assertEquals(late.id(), fx(() -> window.openPlans(PlansPage.ALL).selected().id()));
-        shot("plans-all");
+        assertEquals(late.id(), fx(() -> window.openPlans(PlansPage.TASKS).selected().id()));
+        shot("tasks-without-project");
         plans.delete(late);
-        fx(() -> { window.openPlans(PlansPage.ALL).refresh(); return null; });
-        assertNull(fx(() -> window.openPlans(PlansPage.ALL).selected()));
+        fx(() -> { window.openPlans(PlansPage.TASKS).refresh(); return null; });
+        assertNull(fx(() -> window.openPlans(PlansPage.TASKS).selected()));
         for (String view : List.of("plans.month", "plans.week")) fx(() -> window.openPlans(view));
         fx(() -> { window.runSearch("articles 368"); return null; });
         await("plan found", () -> window.status().equals("1 result"));
@@ -472,6 +472,191 @@ class WindowTest {
         fx(() -> { window.open(app.workspace().all().stream().filter(n -> "social.all".equals(n.view())).findFirst().orElseThrow()); return null; });
         shot("posts");
     }
+
+    private javafx.scene.control.TreeItem<Node> entry(String view) { return window.tree().findView(window.tree().view().getRoot(), view); }
+
+    private List<String> inside(javafx.scene.control.TreeItem<Node> item) { return item.getChildren().stream().map(i -> i.getValue().title()).toList(); }
+
+    @Test void newsWebsitesInTheSafeBrowser() throws Exception {
+        List<String> asked = java.util.Collections.synchronizedList(new ArrayList<>());
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", x -> {
+            asked.add(x.getRequestURI().getPath());
+            byte[] body = ("""
+                    <html><body><h1>The Daily %s</h1><p>Rain came early.</p>
+                    <video id="v" autoplay src="/film.mp4"></video><audio src="/song.mp3" autoplay></audio><iframe src="/advert"></iframe>
+                    <a id="next" target="_blank" href="/story">Read on</a>
+                    <script>
+                      var w = window.open('/popup'); document.title = 'popup ' + (w ? 'opened' : 'blocked'); alert('Hello');
+                      setTimeout(function () { var f = document.createElement('iframe'); f.src = '/late'; document.body.appendChild(f); }, 200);
+                    </script></body></html>""").formatted(x.getRequestURI().getPath()).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            x.getResponseHeaders().add("Content-Type", "text/html; charset=utf-8");
+            x.sendResponseHeaders(200, body.length);
+            try (x) { x.getResponseBody().write(body); }
+        });
+        server.start();
+        String base = "http://127.0.0.1:" + server.getAddress().getPort();
+        try {
+            Node world = node("World");
+            var one = app.news().save(new com.base13.sudasa.core.news.NewsService.Site(0, world.id(), "The Daily", base + "/one"));
+            app.news().save(new com.base13.sudasa.core.news.NewsService.Site(0, world.id(), "The Zenith", base + "/two"));
+            fx(() -> { window.tree().refresh(world.id()); window.open(entry("site:" + one.id()).getValue()); return null; });
+            assertEquals(java.util.Set.of("The Daily", "The Zenith"), java.util.Set.copyOf(fx(() -> inside(entry("site:" + one.id()).getParent()))));
+            var page = (BrowserPage) fx(() -> window.tabs().getSelectionModel().getSelectedItem().getContent().getProperties().get(Page.class));
+            await("website", () -> "popup blocked".equals(page.shown().engine().getTitle()));
+            Thread.sleep(800);
+            assertEquals(0, fx(() -> page.shown().engine().executeScript("document.querySelectorAll('video,audio,iframe').length")));
+            shot("news-browser");
+            fx(() -> page.shown().engine().executeScript("document.getElementById('next').click()"));
+            await("link in the same page", () -> page.shown().engine().getLocation().endsWith("/story"));
+            fx(() -> { window.openSites(world); return null; });
+            assertEquals(2, fx(() -> page.root().getTabs().size()));
+            assertFalse(asked.contains("/two"), "Only the website that is looked at is loaded");
+            fx(() -> { page.root().getSelectionModel().select(browserTab(page, "The Zenith")); return null; });
+            await("second website", () -> page.shown().engine().getLocation().endsWith("/two") && "popup blocked".equals(page.shown().engine().getTitle()));
+            assertFalse(asked.contains("/popup"));
+            assertTrue(browsed.isEmpty());
+            app.settings().oneTab(true);
+            fx(() -> { window.open(entry("site:" + one.id()).getValue()); return null; });
+            assertEquals(1, fx(() -> page.root().getTabs().size()));
+            fx(() -> { window.openHome(); return null; });
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static javafx.scene.control.Tab browserTab(BrowserPage page, String title) {
+        return page.root().getTabs().stream().filter(t -> t.getText().equals(title)).findFirst().orElseThrow();
+    }
+
+    @Test void projectWithGoalsContactsAndTasks() throws Exception {
+        var plans = app.plans();
+        LocalDate today = LocalDate.now();
+        var category = plans.categories().getFirst();
+        PlanItem house = plans.createProject("House repair", "HR-1", "Personal", category.id(), today, today.plusDays(60), 25000000L);
+        PlanItem other = plans.createProject("Book a trip", "", "", null, today, null, null);
+        PlanItem loose = plans.create("Pay the phone bill", PlanItem.Type.TASK, PlanItem.Period.DAY, today, null);
+        fx(() -> { window.tree().refresh(); window.open(node("Projects")); return null; });
+        assertEquals(List.of("Dashboard", "House repair", "Tasks"), List.of(fx(() -> inside(entry("plans.all")).getFirst()), fx(() -> entry("project:" + house.id()).getValue().title()), fx(() -> entry("plans.tasks").getValue().title())));
+        assertEquals(List.of(other.title()), fx(() -> inside(entry("projects.category:0"))));
+
+        fx(() -> { window.open(entry("project:" + house.id()).getValue()); return null; });
+        ProjectPage page = fx(() -> window.openProject(house.id()));
+        shot("project-general");
+        fx(() -> { page.select("Goals"); page.goals().quick().setText("Dry walls before the monsoon"); page.goals().quick().fireEvent(new javafx.event.ActionEvent()); return null; });
+        PlanItem goal = fx(() -> page.goals().selected());
+        assertEquals(PlanItem.Type.GOAL, goal.type());
+        shot("project-goals");
+        var mason = plans.save(new com.base13.sudasa.core.PlanService.Contact(0, house.id(), "Ravi", "Supplier", "98000 00000", "ravi@example.com", ""));
+        fx(() -> { page.select("Contacts"); return null; });
+        assertEquals(1, fx(() -> page.people().getItems().size()));
+        shot("project-contacts");
+        fx(() -> { page.select("Tasks"); page.tasks().quick().setText("Plaster the north wall"); page.tasks().quick().fireEvent(new javafx.event.ActionEvent()); return null; });
+        PlanItem task = fx(() -> page.tasks().selected());
+        plans.update(task.withDetails(task.details().withGoal(goal.id()).withContact(mason.id()).withEstimated(8000000L).withActual(7550000L)));
+        fx(() -> {
+            page.refresh();
+            page.tasks().type().setValue(PlanItem.Type.SUBTASK);
+            page.tasks().quick().setText("Buy cement");
+            page.tasks().quick().fireEvent(new javafx.event.ActionEvent());
+            return null;
+        });
+        PlanItem sub = fx(() -> page.tasks().selected());
+        assertEquals(task.id(), sub.parentId());
+        shot("project-sub-task");
+        fx(() -> { page.tasks().select(task.id()); return null; });
+        shot("project-task");
+        fx(() -> { page.tasks().table().getSelectionModel().clearSelection(); return null; });
+        shot("project-tasks");
+
+        fx(() -> { window.openPlan(sub); return null; });
+        assertEquals(sub.id(), fx(() -> page.tasks().selected().id()));
+        fx(() -> { window.openPlan(loose); return null; });
+        assertEquals(loose.id(), fx(() -> window.openPlans(PlansPage.TASKS).selected().id()));
+        DashboardPage dashboard = fx(() -> window.openDashboard(null));
+        assertEquals(2, fx(() -> dashboard.table().getItems().size()));
+        fx(() -> { window.tree().expand("project:" + house.id()); return null; });
+        shot("projects-dashboard");
+        assertEquals(1, fx(() -> window.openDashboard(category.id()).table().getItems().size()));
+        plans.delete(house);
+        fx(() -> { window.projectDeleted(house.id()); return null; });
+        assertNull(fx(() -> entry("project:" + house.id())));
+    }
+
+    private static void pdf(Path file, int pages) throws Exception {
+        try (var doc = new org.apache.pdfbox.pdmodel.PDDocument()) {
+            for (int i = 1; i <= pages; i++) {
+                var page = new org.apache.pdfbox.pdmodel.PDPage();
+                doc.addPage(page);
+                try (var out = new org.apache.pdfbox.pdmodel.PDPageContentStream(doc, page)) {
+                    out.beginText();
+                    out.setFont(new org.apache.pdfbox.pdmodel.font.PDType1Font(org.apache.pdfbox.pdmodel.font.Standard14Fonts.FontName.HELVETICA), 24);
+                    out.newLineAtOffset(72, 700);
+                    out.showText("Page " + i + " of the handbook");
+                    out.endText();
+                }
+            }
+            doc.save(file.toFile());
+        }
+    }
+
+    @Test void referenceAndLearningFiles() throws Exception {
+        Path folder = Files.createDirectories(temp.resolve("Handbooks"));
+        Path deep = Files.createDirectories(folder.resolve("Tax").resolve("Forms"));
+        pdf(folder.resolve("Guide.pdf"), 5);
+        Path md = Files.writeString(folder.resolve("Notes.md"), "# Notes\r\n\r\nFirst line\r\n");
+        Path html = Files.writeString(deep.resolve("Rates.html"), "<!DOCTYPE html>\n<html><head><title>Rates</title><script>document.title='ran'</script></head>\n<body class=\"x\">\n<h1>Rates</h1><p id=\"p\">Five percent</p>\n</body></html>\n");
+        Files.writeString(folder.resolve("Ignored.xyz"), "no");
+        var category = app.reference().save(new com.base13.sudasa.core.library.ReferenceService.Category(0, "Tax law", folder));
+        fx(() -> { window.tree().refresh(); window.open(node("Reference")); return null; });
+        shot("reference-start");
+        String top = "reference:" + category.id();
+        fx(() -> { window.tree().expand(top); return null; });
+        await("files in the tree", () -> inside(entry(top)).equals(List.of("Tax", "Guide.pdf", "Notes.md")));
+        fx(() -> { window.tree().expand("folder:" + folder.resolve("Tax")); return null; });
+        await("folder in the folder", () -> entry("folder:" + deep) != null);
+        fx(() -> { window.tree().expand("folder:" + deep); return null; });
+        await("deep file", () -> entry("file:" + html) != null);
+
+        fx(() -> { window.open(entry("file:" + folder.resolve("Guide.pdf")).getValue()); return null; });
+        FilePage pdf = fx(this::file);
+        await("pages", () -> pdf.pdf().pageCount() == 5 && pdf.pdf().drawnPages() > 0);
+        shot("reference-pdf");
+
+        fx(() -> { window.open(entry("file:" + md).getValue()); return null; });
+        FilePage notes = fx(this::file);
+        fx(() -> { notes.markdown().source().appendText("Second line"); return notes.save(); });
+        assertEquals("# Notes\r\n\r\nFirst line\r\nSecond line", Files.readString(md).stripTrailing());
+
+        fx(() -> { window.open(entry("file:" + html).getValue()); return null; });
+        FilePage page = fx(this::file);
+        await("web page", () -> page.html().view().getEngine().getDocument() != null && page.html().view().getEngine().getDocument().getElementById("p") != null);
+        assertNotEquals("ran", fx(() -> page.html().view().getEngine().getTitle()));
+        String before = Files.readString(html);
+        fx(page::save);
+        assertEquals(before, Files.readString(html));
+        fx(() -> { page.html().show(true, false); return null; });
+        await("writing", () -> "true".equals(String.valueOf(page.html().view().getEngine().executeScript("document.body.isContentEditable"))));
+        fx(() -> page.html().view().getEngine().executeScript("document.getElementById('p').textContent='Twelve percent'; document.body.dispatchEvent(new Event('input', {bubbles: true}))"));
+        shot("reference-html");
+        fx(page::save);
+        assertEquals(before.replace("Five percent", "Twelve percent"), Files.readString(html));
+        try (var kept = Files.list(app.paths().backups().resolve("Files before editing"))) { assertEquals(2, kept.count()); }
+
+        // Learning shows the folder of a domain in the same way.
+        Node law = node("Law");
+        app.studies().link(law, folder.toString());
+        fx(() -> { window.tree().refresh(law.id()); window.tree().view().getSelectionModel().getSelectedItem().setExpanded(true); return null; });
+        await("domain", () -> inside(window.tree().view().getSelectionModel().getSelectedItem()).contains("Guide.pdf"));
+        assertEquals("Learning", fx(() -> window.tree().view().getSelectionModel().getSelectedItem().getParent().getValue().title()));
+        fx(() -> { window.openPath(md); return null; });
+        shot("learning-tree");
+        fx(() -> { window.study(law, md); return null; });
+        await("study page", () -> webText(window.openStudy(law).reader().preview()).contains("Second line"));
+        assertEquals("# Notes\r\n\r\nFirst line\r\nSecond line", Files.readString(md).stripTrailing());
+    }
+
+    private FilePage file() { return (FilePage) window.tabs().getSelectionModel().getSelectedItem().getContent().getProperties().get(Page.class); }
 
     private static String webText(Preview preview) {
         var doc = preview.view().getEngine().getDocument();
